@@ -18,7 +18,7 @@ import {
   SelectTrigger,
   SelectValue
 } from "@/components/ui/select";
-import type { ChatMessage, Note, Folder } from "@/types";
+import type { ChatMessage, EditorSelection, Note, Folder } from "@/types";
 import type { ChatScope } from "@/hooks/useAIChat";
 import { DiffView } from "./DiffView";
 import {
@@ -34,7 +34,7 @@ import {
   MessageSquareIcon,
   PencilIcon,
 } from "lucide-react";
-import { useState, useRef, useEffect, memo, useSyncExternalStore } from "react";
+import { useState, useRef, useEffect, memo, useSyncExternalStore, type CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/hooks";
 import ReactMarkdown from "react-markdown";
@@ -51,6 +51,9 @@ interface AIChatPanelProps {
     folderId?: string | null,
     selectedContent?: string
   ) => void;
+  chatError?: string | null;
+  canRetryMessage?: boolean;
+  onRetryMessage?: () => void;
   onClearChat: () => void;
   isLoading: boolean;
   selectedNote: Note | null;
@@ -61,17 +64,15 @@ interface AIChatPanelProps {
   // Edit mode props
   isEditMode?: boolean;
   onToggleEditMode?: (editMode: boolean) => void;
-  onSendEditRequest?: (instruction: string, currentContent: string, noteId?: string, selectionRange?: { start: number; end: number }) => void;
-  onAcceptEdit?: (messageIndex: number) => void;
-  onRejectEdit?: (messageIndex: number) => void;
+  onSendEditRequest?: (instruction: string, currentContent: string, noteId: string, selection?: EditorSelection | null) => void;
   getCurrentEditorContent?: () => string;
   subscribeToEditorSelectionChange?: (callback: () => void) => () => void;
-  getCurrentEditorSelectedText?: () => string;
+  getCurrentEditorSelection?: () => EditorSelection | null;
 }
 
 // useSyncExternalStore 用のフォールバック（subscribeToEditorSelectionChange が未指定の場合）
 const noopSubscribe = () => () => {};
-const emptyString = () => "";
+const noSelection = () => null;
 
 /**
  * AIチャット・AI Edit パネル。
@@ -85,6 +86,9 @@ export const AIChatPanel = memo(function AIChatPanel({
   onClose,
   messages,
   onSendMessage,
+  chatError,
+  canRetryMessage,
+  onRetryMessage,
   onClearChat,
   isLoading,
   selectedNote,
@@ -95,11 +99,9 @@ export const AIChatPanel = memo(function AIChatPanel({
   isEditMode = false,
   onToggleEditMode,
   onSendEditRequest,
-  onAcceptEdit,
-  onRejectEdit,
   getCurrentEditorContent,
   subscribeToEditorSelectionChange,
-  getCurrentEditorSelectedText,
+  getCurrentEditorSelection,
 }: AIChatPanelProps) {
   const { t } = useTranslation();
   const [input, setInput] = useState("");
@@ -109,14 +111,19 @@ export const AIChatPanel = memo(function AIChatPanel({
   const [prevFolderId, setPrevFolderId] = useState(selectedFolder?.id);
 
   // エディタの選択テキストを外部ストア経由で購読し、スコープ "selection" の送信内容に使用する
-  const selectedText = useSyncExternalStore(
+  const selection = useSyncExternalStore(
     subscribeToEditorSelectionChange ?? noopSubscribe,
-    getCurrentEditorSelectedText ?? emptyString,
-    emptyString
+    getCurrentEditorSelection ?? noSelection,
+    noSelection
   );
+  const selectedText = selection?.text ?? "";
 
   const noteId = selectedNote?.id;
   const folderId = selectedFolder?.id;
+  const needsNote = !noteId && (isEditMode || scope === "note");
+  const visibleMessages = messages.filter(({ editProposal }) =>
+    editProposal?.status !== "pending" || editProposal.noteId === noteId
+  );
 
   // ノート/フォルダが変わった場合、scope を適切な初期値にリセットする（render 中に state 更新）
   if (noteId !== prevNoteId || folderId !== prevFolderId) {
@@ -138,7 +145,7 @@ export const AIChatPanel = memo(function AIChatPanel({
         scrollContainer.scrollTop = scrollContainer.scrollHeight;
       }
     }
-  }, [messages]);
+  }, [messages, chatError, noteId]);
 
   /**
    * 送信ボタン / Enter キー押下時の処理。
@@ -146,34 +153,27 @@ export const AIChatPanel = memo(function AIChatPanel({
    * チャットモードでは scope に応じて onSendMessage を呼ぶ。
    */
   const handleSend = () => {
-    if (input.trim() && !isLoading) {
-      if (isEditMode && onSendEditRequest) {
-        // 選択範囲がある場合は content 内の開始/終了位置を計算して渡す
-        const currentContent = getCurrentEditorContent?.() ?? "";
-        const currentSelectedText = getCurrentEditorSelectedText?.() ?? "";
-        const selectionRange = currentSelectedText && currentContent
-          ? (() => {
-              const start = currentContent.indexOf(currentSelectedText);
-              return start !== -1 ? { start, end: start + currentSelectedText.length } : undefined;
-            })()
-          : undefined;
-        onSendEditRequest(
-          input.trim(),
-          currentContent,
-          selectedNote?.id,
-          selectionRange
-        );
-      } else {
-        onSendMessage(
-          input.trim(),
-          scope,
-          scope === "note" ? selectedNote?.id : null,
-          scope === "folder" ? (selectedFolder?.id || selectedNote?.folder_id) : null,
-          scope === "selection" ? selectedText : undefined
-        );
-      }
-      setInput("");
+    const message = input.trim();
+    if (!message || isLoading || needsNote) return;
+
+    if (isEditMode) {
+      if (!noteId || !onSendEditRequest) return;
+      onSendEditRequest(
+        message,
+        getCurrentEditorContent?.() ?? "",
+        noteId,
+        getCurrentEditorSelection?.()
+      );
+    } else {
+      onSendMessage(
+        message,
+        scope,
+        scope === "note" ? noteId : null,
+        scope === "folder" ? (folderId || selectedNote?.folder_id) : null,
+        scope === "selection" ? selectedText : undefined
+      );
     }
+    setInput("");
   };
 
   if (!isOpen) {
@@ -193,7 +193,13 @@ export const AIChatPanel = memo(function AIChatPanel({
   }
 
   return (
-    <div className="flex h-full">
+    <div
+      className={cn(
+        "flex h-full md:w-[var(--chat-width)] md:max-w-full md:shrink-0",
+        !isResizing && "md:transition-[width] md:duration-300 md:ease-in-out"
+      )}
+      style={{ "--chat-width": `${width ?? 320}px` } as CSSProperties}
+    >
       {/* Resize Handle - only on desktop */}
       {onResizeStart && (
         <div
@@ -203,15 +209,13 @@ export const AIChatPanel = memo(function AIChatPanel({
       )}
       <div
         className={cn(
-          "border-l border-border/50 flex flex-col h-full overflow-hidden",
-          // Only apply transition when not resizing
-          !isResizing && "transition-all duration-300 ease-in-out",
+          "border-l border-border/50 flex flex-1 min-w-0 flex-col h-full overflow-hidden",
           // Desktop: resizable width, subtle background
           "md:bg-card/50",
           // Mobile: full screen overlay, solid background
           "fixed md:relative inset-0 md:inset-auto w-full z-40 md:z-auto bg-background md:bg-transparent pb-14 md:pb-0"
         )}
-        style={width ? { width: `${width}px` } : { width: '320px' }}
+        data-testid="ai-chat-panel"
       >
       {/* Header */}
       <div className="p-4 border-b border-border/50">
@@ -235,6 +239,7 @@ export const AIChatPanel = memo(function AIChatPanel({
               size="icon"
               className="h-7 w-7"
               onClick={onClose}
+              aria-label={t("ai.closeAIChat")}
             >
               <ChevronRightIcon className="h-4 w-4" />
             </Button>
@@ -317,7 +322,7 @@ export const AIChatPanel = memo(function AIChatPanel({
 
             {/* Context indicator */}
             <div className="text-[11px] text-muted-foreground truncate px-1">
-              {scope === "note" && (selectedNote ? (selectedNote.title || t("ai.untitled")) : t("ai.noNoteSelected"))}
+              {scope === "note" && selectedNote && (selectedNote.title || t("ai.untitled"))}
               {scope === "folder" && (selectedFolder?.name || t("ai.noFolderSelected"))}
               {scope === "all" && t("ai.allNotesAndFolders")}
               {scope === "selection" && (selectedText
@@ -351,7 +356,7 @@ export const AIChatPanel = memo(function AIChatPanel({
             </div>
           )}
 
-          {messages.length === 0 && (!isEditMode || selectedNote) ? (
+          {visibleMessages.length === 0 && (!isEditMode || selectedNote) ? (
             <div className="text-center py-12 px-4">
               <div className="bg-primary/10 w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-4">
                 {isEditMode ? (
@@ -370,7 +375,7 @@ export const AIChatPanel = memo(function AIChatPanel({
               </p>
             </div>
           ) : (
-            messages?.map((msg, idx) => (
+            visibleMessages.map((msg, idx) => (
               <div
                 key={idx}
                 className={cn(
@@ -394,12 +399,12 @@ export const AIChatPanel = memo(function AIChatPanel({
                         <p className="text-sm mb-2">{msg.content}</p>
                       )}
                       {/* pending: エディタ側の大きな DiffView に誘導するインジケーターを表示 */}
-                        {msg.editProposal.status === "pending" ? (
+                      {msg.editProposal.status === "pending" ? (
                         <div
                           className="text-xs px-3 py-2 rounded-md mt-2 bg-primary/10 text-primary border border-primary/20"
                           data-testid="diff-pending-indicator"
                         >
-                          {t("aiEdit.reviewInEditor")}
+                          {t(msg.editProposal.isStale ? "aiEdit.contentChanged" : "aiEdit.reviewInEditor")}
                         </div>
                       ) : (
                         <DiffView
@@ -472,6 +477,22 @@ export const AIChatPanel = memo(function AIChatPanel({
               </div>
             ))
           )}
+          {chatError && (
+            <div className="rounded-md border border-border/50 bg-muted p-3 text-sm">
+              <p role="alert">{chatError}</p>
+              {canRetryMessage && (
+                <Button
+                  className="mt-2"
+                  variant="outline"
+                  size="sm"
+                  onClick={onRetryMessage}
+                  disabled={isLoading || !onRetryMessage}
+                >
+                  {t("ai.retryMessage")}
+                </Button>
+              )}
+            </div>
+          )}
           {isLoading && (
             <div className="flex justify-start">
               <div className="bg-muted rounded-2xl rounded-tl-none px-4 py-3 border border-border/50 shadow-sm">
@@ -488,6 +509,9 @@ export const AIChatPanel = memo(function AIChatPanel({
 
       {/* Input */}
       <div className="p-4 border-t border-border/50 bg-background/50 backdrop-blur-sm">
+        {!isEditMode && needsNote && (
+          <p className="mb-2 text-xs text-muted-foreground">{t("ai.noteContextRequired")}</p>
+        )}
         <div className="flex gap-2 items-end bg-background rounded-xl border border-border p-2 focus-within:border-primary/50 transition-colors shadow-sm">
           <Textarea
             value={input}
@@ -508,14 +532,15 @@ export const AIChatPanel = memo(function AIChatPanel({
               }
             }}
             disabled={isLoading || (isEditMode && !selectedNote)}
-            className="flex-1 min-h-[40px] max-h-[200px] border-none shadow-none focus-visible:ring-0 px-2 py-1 resize-none text-sm"
+            className="flex-1 min-w-0 min-h-[40px] max-h-[200px] border-none shadow-none focus-visible:ring-0 px-2 py-1 resize-none text-sm"
             rows={1}
           />
           <Button
             size="icon"
             className="h-8 w-8 rounded-lg"
             onClick={handleSend}
-            disabled={!input.trim() || isLoading || (isEditMode && !selectedNote)}
+            disabled={!input.trim() || isLoading || needsNote}
+            aria-label={t("ai.send")}
             data-testid="ai-chat-send-button"
           >
             {isLoading ? (

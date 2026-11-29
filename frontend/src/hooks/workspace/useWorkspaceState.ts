@@ -24,6 +24,7 @@ import { useFolders } from "@/hooks/useFolders";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { useNoteSyncEngine } from "@/lib/sync";
 import { noteBodyStore } from "@/lib/sync/noteBodyStore";
+import type { EditorSelection } from "@/types";
 
 import { useWorkspaceAIState } from "./useWorkspaceAIState";
 import { useWorkspaceNavigationState } from "./useWorkspaceNavigationState";
@@ -83,34 +84,25 @@ export function useWorkspaceState(isAuthenticated: boolean) {
     onSnapshotSynced: applySnapshot,
   });
 
-  // AI 層: チャット・トークン使用量・AI 編集（ノート更新と UI トグルへ橋渡し）
-  const ai = useWorkspaceAIState({
-    isAuthenticated,
-    selectedNoteId: nav.selectedNoteId,
-    setContentOverride: nav.setContentOverride,
-    handleUpdateNote,
-    triggerServerSync,
-    setIsChatOpen: ui.setIsChatOpen,
-    setMobileView: ui.setMobileView,
-  });
-
-  // エディタ連携: 本文・選択範囲の最新値を ref で保持し、購読者へ通知する
-  const editorContentRef = useRef("");
-  const editorSelectedTextRef = useRef("");
+  const editorSelectionRef = useRef<{ noteId: string | null; selection: EditorSelection } | null>(null);
   const selectionSubscribersRef = useRef(new Set<() => void>());
 
   const handleEditorContentChange = useCallback(
     (content: string) => {
-      editorContentRef.current = content;
       if (nav.selectedNoteId) noteBodyStore.set(nav.selectedNoteId, content);
     },
     [nav.selectedNoteId]
   );
 
-  const handleEditorSelectionChange = useCallback((selectedText: string) => {
-    editorSelectedTextRef.current = selectedText;
+  const handleEditorSelectionChange = useCallback((selection: EditorSelection | null) => {
+    editorSelectionRef.current = selection ? { noteId: nav.selectedNoteId, selection } : null;
     selectionSubscribersRef.current.forEach((cb) => cb());
-  }, []);
+  }, [nav.selectedNoteId]);
+
+  const getCurrentEditorSelection = useCallback(() => {
+    const current = editorSelectionRef.current;
+    return current?.noteId === nav.selectedNoteId ? current.selection : null;
+  }, [nav.selectedNoteId]);
 
   const subscribeToEditorSelectionChange = useCallback((callback: () => void) => {
     selectionSubscribersRef.current.add(callback);
@@ -120,9 +112,20 @@ export function useWorkspaceState(isAuthenticated: boolean) {
   }, []);
 
   const getCurrentEditorContent = useCallback((): string => {
-    // resolve を使うことで、意図的に空にされた本文が ref のフォールバックに落ちない。
-    return noteBodyStore.resolve(nav.selectedNoteId, editorContentRef.current);
-  }, [nav.selectedNoteId]);
+    return noteBodyStore.resolve(nav.selectedNoteId, nav.selectedNote?.content ?? "");
+  }, [nav.selectedNoteId, nav.selectedNote?.content]);
+
+  // AI 層: チャット・トークン使用量・AI 編集（ノート更新と UI トグルへ橋渡し）
+  const ai = useWorkspaceAIState({
+    isAuthenticated,
+    selectedNoteId: nav.selectedNoteId,
+    getCurrentEditorContent,
+    setContentOverride: nav.setContentOverride,
+    handleUpdateNote,
+    triggerServerSync,
+    setIsChatOpen: ui.setIsChatOpen,
+    setMobileView: ui.setMobileView,
+  });
 
   return {
     selectedFolderId: nav.selectedFolderId,
@@ -144,6 +147,8 @@ export function useWorkspaceState(isAuthenticated: boolean) {
     pendingChangesCount,
     tokenUsage: ai.tokenUsage,
     chatMessages: ai.chatMessages,
+    chatError: ai.chatError,
+    canRetryMessage: ai.canRetryMessage,
     isAILoading: ai.isAILoading,
     isEditMode: ai.isEditMode,
     contentOverride: nav.contentOverride,
@@ -171,6 +176,7 @@ export function useWorkspaceState(isAuthenticated: boolean) {
     triggerServerSync,
     handleSummarize: ai.handleSummarize,
     handleSendMessage: ai.handleSendMessage,
+    handleRetryMessage: ai.handleRetryMessage,
     handleSendEditRequest: ai.handleSendEditRequest,
     handleAcceptEditAndApply: ai.handleAcceptEditAndApply,
     handleRejectEdit: ai.handleRejectEdit,
@@ -182,11 +188,10 @@ export function useWorkspaceState(isAuthenticated: boolean) {
     handleToggleChat: ui.handleToggleChat,
     handleMobileViewChange: ui.handleMobileViewChange,
     handleSummarizeNote: ai.handleSummarizeNote,
-    handleSendEditRequestFromPanel: ai.handleSendEditRequestFromPanel,
     handlePendingAcceptEdit: ai.handlePendingAcceptEdit,
     handlePendingRejectEdit: ai.handlePendingRejectEdit,
     getCurrentEditorContent,
-    getCurrentEditorSelectedText: () => editorSelectedTextRef.current,
+    getCurrentEditorSelection,
     subscribeToEditorSelectionChange,
   };
 }

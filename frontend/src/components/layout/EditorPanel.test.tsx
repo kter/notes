@@ -551,7 +551,7 @@ describe('EditorPanel', () => {
   })
 
   describe('pending edit proposal display', () => {
-    const proposal = { originalContent: "original", editedContent: "edited", status: "pending" as const };
+    const proposal = { noteId: defaultProps.note.id, originalContent: "original", editedContent: "edited", status: "pending" as const };
 
     it("pendingEditProposalがあるときdiff-panelを表示しtextareaを非表示にする", () => {
       render(<EditorPanel {...defaultProps} pendingEditProposal={proposal} onAcceptEdit={vi.fn()} onRejectEdit={vi.fn()} />);
@@ -681,7 +681,7 @@ describe('EditorPanel', () => {
     })
 
     it('disables preview toggle when a pending edit proposal is active', () => {
-      const proposal = { originalContent: 'original', editedContent: 'edited', status: 'pending' as const }
+      const proposal = { noteId: defaultProps.note.id, originalContent: 'original', editedContent: 'edited', status: 'pending' as const }
       render(<EditorPanel {...defaultProps} pendingEditProposal={proposal} onAcceptEdit={vi.fn()} onRejectEdit={vi.fn()} />)
       expect(screen.getByTestId('editor-preview-toggle')).toBeDisabled()
     })

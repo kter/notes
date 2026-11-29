@@ -124,6 +124,9 @@ export function AuthenticatedWorkspace({
               onClose={workspace.handleToggleChat}
               messages={workspace.chatMessages}
               onSendMessage={workspace.handleSendMessage}
+              chatError={workspace.chatError}
+              canRetryMessage={workspace.canRetryMessage}
+              onRetryMessage={workspace.handleRetryMessage}
               onClearChat={workspace.clearChat}
               isLoading={workspace.isAILoading}
               selectedNote={workspace.selectedNote}
@@ -133,12 +136,10 @@ export function AuthenticatedWorkspace({
               onResizeStart={workspace.chatPanelResize.handleMouseDown}
               isEditMode={workspace.isEditMode}
               onToggleEditMode={workspace.setIsEditMode}
-              onSendEditRequest={workspace.handleSendEditRequestFromPanel}
-              onAcceptEdit={workspace.handleAcceptEditAndApply}
-              onRejectEdit={workspace.handleRejectEdit}
+              onSendEditRequest={workspace.handleSendEditRequest}
               getCurrentEditorContent={workspace.getCurrentEditorContent}
               subscribeToEditorSelectionChange={workspace.subscribeToEditorSelectionChange}
-              getCurrentEditorSelectedText={workspace.getCurrentEditorSelectedText}
+              getCurrentEditorSelection={workspace.getCurrentEditorSelection}
             />
           </div>
         }

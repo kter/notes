@@ -21,6 +21,7 @@ interface DiffViewProps {
   onReject: () => void;
   isApplied?: "accepted" | "rejected" | null;
   fullSize?: boolean;
+  isStale?: boolean;
 }
 
 /**
@@ -35,6 +36,7 @@ export function DiffView({
   onReject,
   isApplied,
   fullSize,
+  isStale,
 }: DiffViewProps) {
   const { t } = useTranslation();
   // 元テキストと編集後テキストを行単位で比較し、差分チャンクを生成する
@@ -90,12 +92,18 @@ export function DiffView({
           })}
         </div>
       </ScrollArea>
+      {isStale && (
+        <p role="alert" className="mt-2 text-sm text-destructive">
+          {t("aiEdit.contentChanged")}
+        </p>
+      )}
       <div className="flex gap-2 mt-2 shrink-0">
         <Button
           size="sm"
           variant="default"
           className="gap-1 h-7 text-xs"
           onClick={onAccept}
+          disabled={isStale}
           data-testid="diff-accept-button"
         >
           <CheckIcon className="h-3 w-3" />

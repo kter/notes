@@ -162,14 +162,17 @@ export const ja = {
     chatPlaceholder: "質問を入力...",
     send: "送信",
     clearChat: "クリア",
+    closeAIChat: "AIチャットを閉じる",
+    chatFailed: "質問を処理できませんでした。もう一度お試しください。",
+    retryMessage: "再試行",
     summary: "要約",
     emptyNote: "ノートの内容がありません",
     chatContext: "チャットコンテキスト",
     currentNote: "現在のノート",
     currentFolder: "現在のフォルダ",
     allNotes: "すべてのノート",
-    noNoteSelected: "ノートが選択されていません",
     noFolderSelected: "フォルダが選択されていません",
+    noteContextRequired: "質問を送るには、ノートを開くか、別のコンテキストを選んでください。",
     allNotesAndFolders: "すべてのノートとフォルダ",
     untitled: "無題",
     howCanIHelp: "何かお手伝いできますか？",
@@ -200,6 +203,7 @@ export const ja = {
     reviewInEditor: "編集案の確認はエディターで行ってください",
     tokenLimitExceeded: "エラー: 月間トークン上限に達しました。来月以降にお試しいただくか、設定を変更してください。",
     editFailed: "エラー: 編集に失敗しました。もう一度お試しください。",
+    contentChanged: "ノートの内容が変わりました。編集したい箇所を選び直すか、改めて編集を依頼してください。",
   },
 
   // Auth
@@ -464,14 +468,17 @@ export type TranslationKeys = {
     chatPlaceholder: string;
     send: string;
     clearChat: string;
+    closeAIChat: string;
+    chatFailed: string;
+    retryMessage: string;
     summary: string;
     emptyNote: string;
     chatContext: string;
     currentNote: string;
     currentFolder: string;
     allNotes: string;
-    noNoteSelected: string;
     noFolderSelected: string;
+    noteContextRequired: string;
     allNotesAndFolders: string;
     untitled: string;
     howCanIHelp: string;
@@ -500,6 +507,7 @@ export type TranslationKeys = {
     reviewInEditor: string;
     tokenLimitExceeded: string;
     editFailed: string;
+    contentChanged: string;
   };
   auth: {
     login: string;

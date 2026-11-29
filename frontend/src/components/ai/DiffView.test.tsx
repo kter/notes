@@ -65,6 +65,13 @@ describe("DiffView", () => {
     expect(onReject).toHaveBeenCalledOnce();
   });
 
+  it("explains a stale edit and disables acceptance", () => {
+    const { getByRole, getByTestId } = render(<DiffView {...defaultProps} isStale />);
+    expect(getByRole("alert")).toHaveTextContent("aiEdit.contentChanged");
+    expect(getByTestId("diff-accept-button")).toBeDisabled();
+    expect(getByTestId("diff-reject-button")).toBeEnabled();
+  });
+
   it("shows accepted state when isApplied is 'accepted'", () => {
     const { getByTestId } = render(
       <DiffView {...defaultProps} isApplied="accepted" />

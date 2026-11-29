@@ -309,9 +309,12 @@ test.describe("Golden Path: Note Lifecycle", () => {
       `folder ${folder.id} in sidebar`,
     );
 
+    // The rename/delete actions are siblings of the folder button inside the row (#192).
+    const folderRow = layout.getByTestId(`sidebar-folder-row-${folder.id}`);
+
     console.log("[Golden Path] Renaming folder");
-    await folderItem.hover();
-    const renameButton = folderItem.getByTestId("sidebar-folder-rename-button");
+    await folderRow.hover();
+    const renameButton = folderRow.getByTestId("sidebar-folder-rename-button");
     await expect(renameButton).toBeVisible({ timeout: 5000 });
     await renameButton.click();
 
@@ -333,8 +336,8 @@ test.describe("Golden Path: Note Lifecycle", () => {
     });
 
     console.log("[Golden Path] Deleting folder via sidebar");
-    await folderItem.hover();
-    const deleteButton = folderItem.getByTestId("sidebar-folder-delete-button");
+    await folderRow.hover();
+    const deleteButton = folderRow.getByTestId("sidebar-folder-delete-button");
     await expect(deleteButton).toBeVisible({ timeout: 5000 });
 
     const deleteResponse = waitForWorkspaceChange(

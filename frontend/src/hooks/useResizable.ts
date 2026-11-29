@@ -7,7 +7,7 @@
  * 主なエクスポート:
  * - useResizable: width / isResizing / handleMouseDown を返すフック
  *
- * 呼び出し関係: useWorkspaceState のチャットパネル幅管理から使用される。
+ * 呼び出し関係: ThreeColumnLayout のパネル幅管理から使用される。
  */
 
 import { useState, useCallback, useEffect, useRef } from "react";
@@ -17,6 +17,8 @@ interface UseResizableOptions {
   defaultWidth: number;
   minWidth: number;
   maxWidth: number;
+  /** Temporary display limit, which can fall below minWidth on compact layouts. */
+  widthLimit?: number;
   /** 'left' = expand by dragging right, 'right' = expand by dragging left */
   direction?: 'left' | 'right';
 }
@@ -30,16 +32,21 @@ export function useResizable({
   defaultWidth,
   minWidth,
   maxWidth,
+  widthLimit = maxWidth,
   direction = 'left',
 }: UseResizableOptions) {
-  const [width, setWidth] = useState(defaultWidth);
+  const [preferredWidth, setWidth] = useState(defaultWidth);
+  const dragMaxWidth = Math.min(maxWidth, widthLimit);
+  const width = Math.min(preferredWidth, dragMaxWidth);
   const [isResizing, setIsResizing] = useState(false);
   const widthRef = useRef(width);
+  const dragMaxWidthRef = useRef(dragMaxWidth);
 
   // Keep ref in sync with state
   useEffect(() => {
     widthRef.current = width;
-  }, [width]);
+    dragMaxWidthRef.current = dragMaxWidth;
+  }, [width, dragMaxWidth]);
 
   // Load saved width from localStorage
   useEffect(() => {
@@ -62,7 +69,7 @@ export function useResizable({
   );
 
   const handleMouseDown = useCallback(
-    (e: React.MouseEvent) => {
+    (e: Pick<MouseEvent, "clientX" | "preventDefault">) => {
       e.preventDefault();
       setIsResizing(true);
       document.body.style.cursor = "col-resize";
@@ -70,12 +77,15 @@ export function useResizable({
 
       const startX = e.clientX;
       const startWidth = widthRef.current;
+      let resizedWidth: number | undefined;
 
       const handleMouseMove = (moveEvent: MouseEvent) => {
         const delta = moveEvent.clientX - startX;
         // For right-side panels, invert the delta (drag left = expand)
         const adjustedDelta = direction === 'right' ? -delta : delta;
-        const newWidth = Math.min(maxWidth, Math.max(minWidth, startWidth + adjustedDelta));
+        const newWidth = Math.min(dragMaxWidthRef.current, Math.max(minWidth, startWidth + adjustedDelta));
+        if (newWidth < minWidth || newWidth === widthRef.current) return;
+        resizedWidth = newWidth;
         setWidth(newWidth);
         widthRef.current = newWidth;
       };
@@ -84,7 +94,7 @@ export function useResizable({
         setIsResizing(false);
         document.body.style.cursor = "";
         document.body.style.userSelect = "";
-        saveWidth(widthRef.current);
+        if (resizedWidth !== undefined) saveWidth(resizedWidth);
         document.removeEventListener("mousemove", handleMouseMove);
         document.removeEventListener("mouseup", handleMouseUp);
       };
@@ -92,7 +102,7 @@ export function useResizable({
       document.addEventListener("mousemove", handleMouseMove);
       document.addEventListener("mouseup", handleMouseUp);
     },
-    [minWidth, maxWidth, saveWidth, direction]
+    [minWidth, saveWidth, direction]
   );
 
   return {

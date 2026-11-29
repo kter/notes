@@ -1,6 +1,6 @@
 /**
  * エディタ下部のステータスバーコンポーネント。
- * 同期状態・文字数・最終保存時刻を左右に、時計・天気・トークン使用量を中央に表示する。
+ * 同期状態・文字数・時計・天気・トークン使用量・最終保存時刻を表示し、幅に応じて折り返す。
  *
  * 主なエクスポート:
  * - EditorStatusBar: エディタステータスバーコンポーネント
@@ -89,8 +89,8 @@ export const EditorStatusBar = memo(function EditorStatusBar({
   }
 
   return (
-    <div className="relative flex flex-wrap items-center justify-between px-4 md:px-6 py-2 border-t border-border/50 text-xs text-muted-foreground gap-y-2">
-      <div className="flex items-center gap-4">
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 md:px-6 py-2 border-t border-border/50 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <div className="flex items-center gap-1" data-testid="sync-status">
           <TooltipProvider>
             <Tooltip>
@@ -115,8 +115,7 @@ export const EditorStatusBar = memo(function EditorStatusBar({
         </div>
       </div>
 
-      {/* Clock, Weather and Token Usage — absolutely centered */}
-      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <Clock />
         <WeatherWidget />
         {tokenUsage && (
@@ -128,7 +127,7 @@ export const EditorStatusBar = memo(function EditorStatusBar({
         )}
       </div>
 
-      <div className="whitespace-nowrap">
+      <div>
         {t("editor.lastSaved")}:{" "}
         {new Date(updatedAt).toLocaleString(undefined, {
           year: "numeric",

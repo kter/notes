@@ -7,7 +7,6 @@ const useFoldersMock = vi.fn();
 const useNoteSyncEngineMock = vi.fn();
 const useTokenUsageMock = vi.fn();
 const useAIChatMock = vi.fn();
-const useResizableMock = vi.fn();
 const useNoteFilterMock = vi.fn();
 
 const pushMock = vi.fn();
@@ -44,10 +43,6 @@ vi.mock("@/hooks/useAIChat", () => ({
   useAIChat: (...args: unknown[]) => useAIChatMock(...args),
 }));
 
-vi.mock("@/hooks/useResizable", () => ({
-  useResizable: (...args: unknown[]) => useResizableMock(...args),
-}));
-
 vi.mock("@/hooks/useNoteFilter", () => ({
   useNoteFilter: (...args: unknown[]) => useNoteFilterMock(...args),
 }));
@@ -61,7 +56,7 @@ describe("useWorkspaceState", () => {
     searchParamsStub.delete("folder");
 
     useWorkspaceSnapshotStateMock.mockReturnValue({
-      folders: [{ id: "folder-1", name: "Folder 1" }],
+      folders: [{ id: "folder-1", name: "Folder 1" }, { id: "folder-2", name: "Folder 2" }],
       setFolders: vi.fn(),
       notes: [
         {
@@ -111,11 +106,6 @@ describe("useWorkspaceState", () => {
       handleAcceptEdit: vi.fn(),
       handleRejectEdit: vi.fn(),
       clearChat: vi.fn(),
-    });
-    useResizableMock.mockReturnValue({
-      width: 320,
-      isResizing: false,
-      handleMouseDown: vi.fn(),
     });
     useNoteFilterMock.mockImplementation((notes) => notes);
   });
@@ -404,19 +394,58 @@ describe("useWorkspaceState", () => {
       expect(pushMock).toHaveBeenCalledWith("/?note=note-1", { scroll: false });
     });
 
-    it("handleSelectFolder pushes /?folder=<id> to router, preserving selected note", () => {
+    it("clears the selected note and its URL param when switching folders", () => {
+      searchParamsStub.set("folder", "folder-1");
+      searchParamsStub.set("note", "note-1");
       const { result } = renderHook(() => useWorkspaceState(true));
 
       act(() => {
-        result.current.handleSelectNote("note-1");
+        result.current.handleSelectFolder("folder-2");
       });
-      pushMock.mockClear();
+
+      expect(result.current.selectedFolderId).toBe("folder-2");
+      expect(result.current.selectedNoteId).toBeNull();
+      expect(result.current.selectedNote).toBeNull();
+      expect(pushMock).toHaveBeenCalledWith("/?folder=folder-2", { scroll: false });
+    });
+
+    it.each([
+      { from: "folder-1", to: null, href: "/?note=note-1" },
+      { from: null, to: "folder-1", href: "/?folder=folder-1&note=note-1" },
+      { from: "folder-1", to: "folder-1", href: "/?folder=folder-1&note=note-1" },
+    ])("keeps the open note when switching from $from to $to", ({ from, to, href }) => {
+      if (from) searchParamsStub.set("folder", from);
+      searchParamsStub.set("note", "note-1");
+      const { result } = renderHook(() => useWorkspaceState(true));
 
       act(() => {
-        result.current.handleSelectFolder("folder-1");
+        result.current.handleSelectFolder(to);
       });
 
-      expect(pushMock).toHaveBeenCalledWith("/?folder=folder-1&note=note-1", { scroll: false });
+      expect(result.current.selectedFolderId).toBe(to);
+      expect(result.current.selectedNoteId).toBe("note-1");
+      expect(pushMock).toHaveBeenCalledWith(href, { scroll: false });
+    });
+
+    it("restores the Notes tab and then the Editor tab as history changes", () => {
+      searchParamsStub.set("folder", "folder-1");
+      searchParamsStub.set("note", "note-1");
+      const { result, rerender } = renderHook(() => useWorkspaceState(true));
+      expect(result.current.mobileView).toBe("editor");
+
+      searchParamsStub.delete("note");
+      rerender();
+
+      expect(result.current.selectedFolderId).toBe("folder-1");
+      expect(result.current.selectedNoteId).toBeNull();
+      expect(result.current.mobileView).toBe("notes");
+
+      searchParamsStub.set("note", "note-1");
+      rerender();
+
+      expect(result.current.selectedNoteId).toBe("note-1");
+      expect(result.current.mobileView).toBe("editor");
+      expect(pushMock).not.toHaveBeenCalled();
     });
 
     it("handleSelectNote(null) pushes bare pathname to router", () => {

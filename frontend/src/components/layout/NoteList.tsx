@@ -173,7 +173,7 @@ export const NoteList = memo(function NoteList({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-7 w-7 -ml-2 text-muted-foreground hover:text-foreground"
+                    className="hidden h-7 w-7 -ml-2 text-muted-foreground hover:text-foreground md:inline-flex"
                     onClick={onToggleCollapse}
                     title={t("noteList.collapseNoteList")}
                     data-testid="note-list-collapse-button"
@@ -190,6 +190,7 @@ export const NoteList = memo(function NoteList({
                     size="icon"
                     className="h-6 w-6 flex-shrink-0"
                     onClick={handleStartEdit}
+                    aria-label={t("noteList.renameFolder")}
                     title={t("noteList.renameFolder")}
                     data-testid="note-list-rename-folder-button"
                   >
@@ -202,6 +203,7 @@ export const NoteList = memo(function NoteList({
                     size="icon"
                     className="h-6 w-6 flex-shrink-0 text-destructive hover:text-destructive"
                     onClick={handleDelete}
+                    aria-label={t("noteList.deleteFolder")}
                     title={t("noteList.deleteFolder")}
                     data-testid="note-list-delete-folder-button"
                   >

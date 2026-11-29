@@ -56,6 +56,7 @@ export function AuthenticatedWorkspace({
         onToggleSidebar={workspace.handleToggleSidebar}
         isNoteListOpen={workspace.isNoteListOpen}
         onToggleNoteList={workspace.handleToggleNoteList}
+        isChatOpen={workspace.isChatOpen}
         sidebar={
           <div className="flex flex-col h-full">
             <Sidebar
@@ -92,7 +93,7 @@ export function AuthenticatedWorkspace({
             onToggleCollapse={workspace.handleToggleNoteList}
           />
         }
-        editor={
+        editor={(chatResize) => (
           <div className="flex flex-1 h-full">
             <EditorPanel
               key={workspace.selectedNote?.id ?? "empty"}
@@ -131,9 +132,9 @@ export function AuthenticatedWorkspace({
               isLoading={workspace.isAILoading}
               selectedNote={workspace.selectedNote}
               selectedFolder={workspace.selectedFolder}
-              width={workspace.chatPanelResize.width}
-              isResizing={workspace.chatPanelResize.isResizing}
-              onResizeStart={workspace.chatPanelResize.handleMouseDown}
+              width={chatResize.width}
+              isResizing={chatResize.isResizing}
+              onResizeStart={chatResize.handleMouseDown}
               isEditMode={workspace.isEditMode}
               onToggleEditMode={workspace.setIsEditMode}
               onSendEditRequest={workspace.handleSendEditRequest}
@@ -142,7 +143,7 @@ export function AuthenticatedWorkspace({
               getCurrentEditorSelection={workspace.getCurrentEditorSelection}
             />
           </div>
-        }
+        )}
       />
       <SyncStatusIndicator
         isOnline={workspace.isOnline}

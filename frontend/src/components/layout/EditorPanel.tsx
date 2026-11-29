@@ -880,7 +880,7 @@ export function EditorPanel({
                         onSelectionChange={onSelectionChange}
                         onPasteImage={handleImageUpload}
                         placeholder={t("editor.noteContentPlaceholder")}
-                        className="h-full min-h-[400px]"
+                        className="h-full"
                         data-testid="editor-content-input"
                         displayMode={editorDisplayMode}
                       />

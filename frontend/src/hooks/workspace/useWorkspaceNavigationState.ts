@@ -10,7 +10,7 @@
  * 呼び出し関係: useWorkspaceState から合成される。データ（folders/notes）と
  *   UI の setMobileView を依存として受け取る。
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import type { MobileView } from "@/components/layout";
@@ -61,9 +61,15 @@ export function useWorkspaceNavigationState({
     [pathname]
   );
 
+  const restoreNoteSelection = useEffectEvent((noteId: string | null) => {
+    if (selectedNoteId === noteId) return;
+    setSelectedNoteId(noteId);
+    setContentOverride(null);
+    setMobileView(noteId ? "editor" : "notes");
+  });
+
   // URL クエリパラメータから選択状態を復元する。
   // isDataLoading が true の間は folders/notes が未確定なので ID の有効性を検証できない。
-  // prev との比較は、同一値での setState を省略して不要な再レンダーを防ぐため。
   useEffect(() => {
     if (isDataLoading) return;
     const validFolderId =
@@ -71,23 +77,28 @@ export function useWorkspaceNavigationState({
     const validNoteId =
       urlNoteId && notes.some((n) => n.id === urlNoteId) ? urlNoteId : null;
 
-    setSelectedFolderId((prev) => (prev !== validFolderId ? validFolderId : prev));
-    setSelectedNoteId((prev) => {
-      if (prev === validNoteId) return prev;
-      setContentOverride(null);
-      if (validNoteId) setMobileView("editor");
-      return validNoteId;
-    });
-  }, [urlFolderId, urlNoteId, isDataLoading, folders, notes, setMobileView]);
+    setSelectedFolderId(validFolderId);
+    restoreNoteSelection(validNoteId);
+  }, [urlFolderId, urlNoteId, isDataLoading, folders, notes]);
+
+  const selectedNote = useMemo(
+    () => notes.find((note) => note.id === selectedNoteId) ?? null,
+    [notes, selectedNoteId]
+  );
 
   const handleSelectFolder = useCallback(
     (id: string | null) => {
+      const noteId = id === null || selectedNote?.folder_id === id ? selectedNoteId : null;
       setSelectedFolderId(id);
+      if (noteId !== selectedNoteId) {
+        setSelectedNoteId(null);
+        setContentOverride(null);
+      }
       setSearchQuery("");
       setMobileView("notes");
-      router.push(buildHref(id, selectedNoteId), { scroll: false });
+      router.push(buildHref(id, noteId), { scroll: false });
     },
-    [router, buildHref, selectedNoteId, setMobileView]
+    [router, buildHref, selectedNote, selectedNoteId, setMobileView]
   );
 
   const handleSelectNote = useCallback(
@@ -100,10 +111,6 @@ export function useWorkspaceNavigationState({
     [router, buildHref, selectedFolderId, setMobileView]
   );
 
-  const selectedNote = useMemo(
-    () => notes.find((note) => note.id === selectedNoteId) ?? null,
-    [notes, selectedNoteId]
-  );
   const selectedFolder = useMemo(
     () => folders.find((folder) => folder.id === selectedFolderId) ?? null,
     [folders, selectedFolderId]

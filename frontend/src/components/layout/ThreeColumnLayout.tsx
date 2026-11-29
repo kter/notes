@@ -10,7 +10,7 @@
  */
 "use client";
 
-import { ReactNode, memo } from "react";
+import { ReactNode, memo, useSyncExternalStore } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ChevronRightIcon, FolderIcon, FileTextIcon, PenSquareIcon, MessageSquareIcon } from "lucide-react";
@@ -18,14 +18,31 @@ import { useTranslation, useResizable } from "@/hooks";
 
 export type MobileView = "folders" | "notes" | "editor" | "chat";
 
+const DESKTOP_MIN_WIDTH = 768; // Tailwind's md breakpoint
+const EDITOR_MIN_WIDTH = 280;
+const SIDEBAR_MIN_WIDTH = 180;
+const NOTE_LIST_MIN_WIDTH = 200;
+const CHAT_MIN_WIDTH = 280;
+const COLLAPSED_PANEL_WIDTH = 48;
+const RESIZE_HANDLE_WIDTH = 4;
+
+function subscribeToViewportWidth(onResize: () => void) {
+  window.addEventListener("resize", onResize);
+  return () => window.removeEventListener("resize", onResize);
+}
+
+const getViewportWidth = () => document.documentElement.clientWidth;
+const getServerViewportWidth = () => Infinity;
+
 interface ThreeColumnLayoutProps {
   sidebar: ReactNode;
   noteList: ReactNode;
-  editor: ReactNode;
+  editor: (chatResize: ReturnType<typeof useResizable>) => ReactNode;
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
   isNoteListOpen: boolean;
   onToggleNoteList: () => void;
+  isChatOpen: boolean;
   mobileView: MobileView;
   onMobileViewChange: (view: MobileView) => void;
 }
@@ -43,36 +60,69 @@ export const ThreeColumnLayout = memo(function ThreeColumnLayout({
   onToggleSidebar,
   isNoteListOpen,
   onToggleNoteList,
+  isChatOpen,
   mobileView,
   onMobileViewChange,
 }: ThreeColumnLayoutProps) {
   const { t } = useTranslation();
+  const viewportWidth = useSyncExternalStore(
+    subscribeToViewportWidth,
+    getViewportWidth,
+    getServerViewportWidth
+  );
+  const panelWidthBudget = viewportWidth < DESKTOP_MIN_WIDTH
+    ? Infinity
+    : viewportWidth - EDITOR_MIN_WIDTH
+      - (isSidebarOpen ? RESIZE_HANDLE_WIDTH : COLLAPSED_PANEL_WIDTH)
+      - (isNoteListOpen ? RESIZE_HANDLE_WIDTH : COLLAPSED_PANEL_WIDTH)
+      - (isChatOpen ? RESIZE_HANDLE_WIDTH : COLLAPSED_PANEL_WIDTH);
+  const sidebarMin = isSidebarOpen ? SIDEBAR_MIN_WIDTH : 0;
+  const noteListMin = isNoteListOpen ? NOTE_LIST_MIN_WIDTH : 0;
+  const openPanelMin = sidebarMin + noteListMin + (isChatOpen ? CHAT_MIN_WIDTH : 0);
+  // If the open panels cannot fit at their usual minima, share the reduction
+  // proportionally to keep all three panels visible and reserve the full editor width.
+  const scale = panelWidthBudget < openPanelMin ? panelWidthBudget / openPanelMin : 1;
+  const sidebarReservedWidth = Math.floor(sidebarMin * scale);
+  const noteListReservedWidth = Math.floor(noteListMin * scale);
+
+  const chatResize = useResizable({
+    storageKey: "notes-chat-width",
+    defaultWidth: 320,
+    minWidth: CHAT_MIN_WIDTH,
+    maxWidth: 600,
+    widthLimit: panelWidthBudget - sidebarReservedWidth - noteListReservedWidth,
+    direction: "right",
+  });
+  const listWidthBudget = panelWidthBudget - (isChatOpen ? chatResize.width : 0);
 
   // Resizable sidebar
   const sidebarResize = useResizable({
     storageKey: "notes-sidebar-width",
     defaultWidth: 240,
-    minWidth: 180,
+    minWidth: SIDEBAR_MIN_WIDTH,
     maxWidth: 400,
+    widthLimit: listWidthBudget - noteListReservedWidth,
   });
 
   // Resizable note list
   const noteListResize = useResizable({
     storageKey: "notes-notelist-width",
     defaultWidth: 288,
-    minWidth: 200,
+    minWidth: NOTE_LIST_MIN_WIDTH,
     maxWidth: 500,
+    widthLimit: listWidthBudget - (isSidebarOpen ? sidebarResize.width : 0),
   });
-  
+  const editorContent = editor(chatResize);
+
   return (
-    <div className="flex h-[100dvh] overflow-hidden bg-background">
+    <div className="flex h-dvh flex-col overflow-hidden bg-background md:flex-row">
       {/* Desktop: Resizable Layout */}
       <div className="hidden md:flex w-full h-full" data-testid="desktop-layout">
         {/* Left sidebar - Folders */}
         {isSidebarOpen ? (
           <>
             <aside
-              className="flex-shrink-0 border-r border-border/50 bg-sidebar h-full max-xl:max-w-[31.25%]"
+              className="flex-shrink-0 border-r border-border/50 bg-sidebar h-full"
               style={{ width: sidebarResize.width }}
             >
               <div className="h-full w-full">
@@ -83,6 +133,7 @@ export const ThreeColumnLayout = memo(function ThreeColumnLayout({
             <div
               className="w-1 bg-border/30 hover:bg-primary/50 active:bg-primary/70 transition-colors cursor-col-resize flex-shrink-0"
               onMouseDown={sidebarResize.handleMouseDown}
+              data-testid="sidebar-resize-handle"
             />
           </>
         ) : (
@@ -106,7 +157,7 @@ export const ThreeColumnLayout = memo(function ThreeColumnLayout({
         {isNoteListOpen ? (
           <>
             <div
-              className="flex-shrink-0 border-r border-border/50 bg-card/50 h-full flex flex-col max-xl:max-w-[37.5%]"
+              className="flex-shrink-0 border-r border-border/50 bg-card/50 h-full flex flex-col"
               style={{ width: noteListResize.width }}
             >
               {noteList}
@@ -115,6 +166,7 @@ export const ThreeColumnLayout = memo(function ThreeColumnLayout({
             <div
               className="w-1 bg-border/30 hover:bg-primary/50 active:bg-primary/70 transition-colors cursor-col-resize flex-shrink-0"
               onMouseDown={noteListResize.handleMouseDown}
+              data-testid="note-list-resize-handle"
             />
           </>
         ) : (
@@ -136,7 +188,7 @@ export const ThreeColumnLayout = memo(function ThreeColumnLayout({
 
         {/* Right column - Editor and AI panel */}
         <main className="flex-1 min-w-0 flex flex-col bg-background h-full">
-          {editor}
+          {editorContent}
         </main>
       </div>
 
@@ -144,8 +196,8 @@ export const ThreeColumnLayout = memo(function ThreeColumnLayout({
       {/* Left sidebar - Folders */}
       <aside 
         className={cn(
-          "md:hidden flex-shrink-0 border-r border-border/50 bg-sidebar h-full",
-          mobileView === "folders" ? "block w-full pb-14" : "hidden"
+          "md:hidden flex-1 min-h-0 border-r border-border/50 bg-sidebar",
+          mobileView === "folders" ? "block w-full" : "hidden"
         )}
         data-testid="mobile-layout-folders"
       >
@@ -156,22 +208,22 @@ export const ThreeColumnLayout = memo(function ThreeColumnLayout({
 
       {/* Middle column - Note list */}
       <div className={cn(
-        "md:hidden flex-shrink-0 border-r border-border/50 bg-card/50 h-full flex flex-col",
-        mobileView === "notes" ? "block w-full pb-14" : "hidden"
+        "md:hidden flex-1 min-h-0 border-r border-border/50 bg-card/50 flex-col",
+        mobileView === "notes" ? "flex w-full" : "hidden"
       )} data-testid="mobile-layout-notes">
         {noteList}
       </div>
 
       {/* Right column - Editor and AI panel */}
       <main className={cn(
-        "md:hidden flex-1 min-w-0 flex flex-col bg-background h-full",
-        (mobileView === "editor" || mobileView === "chat") ? "flex w-full pb-14" : "hidden"
+        "md:hidden flex-1 min-h-0 min-w-0 flex-col bg-background",
+        (mobileView === "editor" || mobileView === "chat") ? "flex w-full" : "hidden"
       )} data-testid="mobile-layout-editor">
-        {editor}
+        {editorContent}
       </main>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-background border-t border-border/50 z-50">
+      <nav className="relative z-50 shrink-0 border-t border-border/50 bg-background pb-[env(safe-area-inset-bottom)] md:hidden">
         <div className="flex items-center justify-around h-14">
           <Button
             variant="ghost"
@@ -231,15 +283,6 @@ export const ThreeColumnLayout = memo(function ThreeColumnLayout({
           </Button>
         </div>
       </nav>
-
-      {/* Style for dynamic viewport height on mobile */}
-      <style jsx global>{`
-        @media (max-width: 767px) {
-          .h-[100dvh] {
-            height: 100dvh;
-          }
-        }
-      `}</style>
     </div>
   );
 });

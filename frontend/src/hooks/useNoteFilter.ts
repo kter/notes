@@ -12,6 +12,34 @@ import { useMemo, useSyncExternalStore } from "react";
 import { Note } from "@/types";
 import { noteBodyStore } from "@/lib/sync/noteBodyStore";
 
+function getSearchSnippet(body: string, query: string): string | undefined {
+  const lowerBody = body.toLowerCase();
+  const matchIndex = lowerBody.indexOf(query);
+  if (matchIndex === -1) return undefined;
+
+  let matchStart = matchIndex;
+  let matchEnd = matchIndex + query.length;
+  // Some characters (e.g. İ) take up more space after lowercasing.
+  if (lowerBody.length !== body.length) {
+    let offset = 0;
+    let lowerOffset = 0;
+    for (const character of body) {
+      if (lowerOffset <= matchIndex) matchStart = offset;
+      offset += character.length;
+      lowerOffset += character.toLowerCase().length;
+      if (lowerOffset >= matchEnd) {
+        matchEnd = offset;
+        break;
+      }
+    }
+  }
+
+  const contextLength = 20;
+  const start = Math.max(0, matchStart - contextLength);
+  const end = Math.min(body.length, matchEnd + contextLength);
+  return `${start > 0 ? "…" : ""}${body.slice(start, end)}${end < body.length ? "…" : ""}`;
+}
+
 export function useNoteFilter(
   notes: Note[],
   selectedFolderId: string | null,
@@ -44,13 +72,17 @@ export function useNoteFilter(
   const filteredNotes = useMemo(() => {
     if (!searchQuery) return folderFiltered;
     const query = searchQuery.toLowerCase();
-    return folderFiltered.filter((n) => {
-      if (n.title?.toLowerCase().includes(query)) return true;
-      // Use noteBodyStore when available (resolve distinguishes "empty" from "not loaded").
-      // Fall back to n.content (snapshot value) only for notes not yet opened in this session.
-      const body = noteBodyStore.resolve(n.id, n.content ?? "");
-      return body.toLowerCase().includes(query);
-    });
+    const results: Note[] = [];
+    for (const note of folderFiltered) {
+      const body = noteBodyStore.resolve(note.id, note.content ?? "");
+      const snippet = getSearchSnippet(body, query);
+      if (snippet !== undefined) {
+        results.push({ ...note, snippet });
+      } else if (note.title?.toLowerCase().includes(query)) {
+        results.push(note);
+      }
+    }
+    return results;
     // bodyVersion ensures re-evaluation when note bodies change in the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderFiltered, searchQuery, bodyVersion]);

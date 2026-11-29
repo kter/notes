@@ -100,6 +100,7 @@ export const ja = {
     notes: "ノート",
     newNote: "新規ノート",
     noNotes: "ノートがありません",
+    noSearchResults: "「{{query}}」に一致するノートが見つかりませんでした",
     searchPlaceholder: "ノートを検索...",
     untitled: "無題",
     deleteNote: "ノートを削除",
@@ -337,6 +338,9 @@ export const ja = {
     title: "天気",
     temperature: "気温",
     lastUpdated: "更新",
+    locationConsent: "天気を表示するための位置情報の利用",
+    locationDescription: "現在地の天気を取得するため、位置情報をOpen-Meteoに送信します。このアプリには位置情報を保存しません。",
+    allowLocation: "許可する",
     condition: {
       clearSky: "快晴",
       mainlyClear: "ほぼ晴れ",
@@ -466,6 +470,7 @@ export type TranslationKeys = {
     notes: string;
     newNote: string;
     noNotes: string;
+    noSearchResults: string;
     searchPlaceholder: string;
     untitled: string;
     deleteConfirm: string;
@@ -679,6 +684,9 @@ export type TranslationKeys = {
     title: string;
     temperature: string;
     lastUpdated: string;
+    locationConsent: string;
+    locationDescription: string;
+    allowLocation: string;
     condition: {
       clearSky: string;
       mainlyClear: string;

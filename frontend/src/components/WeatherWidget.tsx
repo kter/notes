@@ -9,8 +9,17 @@
  */
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useSyncExternalStore } from "react";
 import { useTranslation } from "@/hooks/useTranslation";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import {
   Tooltip,
   TooltipContent,
@@ -68,96 +77,99 @@ function getWeatherInfo(code: number): { emoji: string; labelKey: WeatherConditi
   return WMO_MAP[code] ?? { emoji: "❓", labelKey: "unknown" };
 }
 
-/**
- * 位置情報を取得して天気データを管理するカスタムフック。
- * 取得失敗・位置情報拒否・AbortError はすべて適切にハンドリングする。
- * 初回マウント時にローカルストレージで同意確認を行い、未同意の場合は consent-needed 状態を返す。
- */
-function useWeather(): { state: WeatherState; grantConsent: () => void } {
-  const [state, setState] = useState<WeatherState>({ status: "idle" });
-  const abortRef = useRef<AbortController | null>(null);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const startedRef = useRef(false);
+const idleWeather: WeatherState = { status: "idle" };
+let weatherState: WeatherState = idleWeather;
+const weatherListeners = new Set<() => void>();
+let stopWeather: (() => void) | undefined;
 
-  const startGeolocation = () => {
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      return;
-    }
-    if (startedRef.current) return;
-    startedRef.current = true;
+function setWeatherState(state: WeatherState) {
+  weatherState = state;
+  weatherListeners.forEach((notify) => notify());
+}
 
-    const fetchWeather = (lat: number, lon: number) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
+function startWeather() {
+  if (!navigator.geolocation) {
+    setWeatherState({ status: "error" });
+    return;
+  }
 
-      setState({ status: "loading" });
+  let stopped = false;
+  let request: AbortController | undefined;
+  let refresh: ReturnType<typeof setInterval> | undefined;
+  stopWeather = () => {
+    stopped = true;
+    request?.abort();
+    clearInterval(refresh);
+  };
+  setWeatherState({ status: "loading" });
 
-      fetch(
+  const fetchWeather = async (lat: number, lon: number) => {
+    request?.abort();
+    const controller = new AbortController();
+    request = controller;
+    setWeatherState({ status: "loading" });
+
+    try {
+      const response = await fetch(
         `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weathercode&temperature_unit=celsius`,
         { signal: controller.signal }
-      )
-        .then((res) => {
-          if (!res.ok) throw new Error("weather fetch failed");
-          return res.json();
-        })
-        .then((data) => {
-          setState({
-            status: "success",
-            temperature: data.current.temperature_2m,
-            weatherCode: data.current.weathercode,
-            updatedAt: new Date(),
-          });
-        })
-        .catch((err) => {
-          if (err.name !== "AbortError") {
-            setState({ status: "error" });
-          }
-        });
-    };
+      );
+      if (!response.ok) throw new Error("weather fetch failed");
+      const data = await response.json();
+      if (controller.signal.aborted) return;
 
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const { latitude, longitude } = pos.coords;
-        fetchWeather(latitude, longitude);
-        intervalRef.current = setInterval(
-          () => fetchWeather(latitude, longitude),
-          30 * 60 * 1000
-        );
-      },
-      () => {
-        setState({ status: "error" });
-      },
-      { timeout: 10_000 }
-    );
+      setWeatherState({
+        status: "success",
+        temperature: data.current.temperature_2m,
+        weatherCode: data.current.weathercode,
+        updatedAt: new Date(),
+      });
+    } catch {
+      if (!controller.signal.aborted) setWeatherState({ status: "error" });
+    }
   };
 
-  useEffect(() => {
-    const alreadyGranted =
-      typeof localStorage !== "undefined" &&
-      localStorage.getItem(CONSENT_KEY) === "granted";
+  navigator.geolocation.getCurrentPosition(
+    ({ coords: { latitude, longitude } }) => {
+      if (stopped) return;
+      void fetchWeather(latitude, longitude);
+      refresh = setInterval(() => void fetchWeather(latitude, longitude), 30 * 60 * 1000);
+    },
+    () => {
+      if (!stopped) setWeatherState({ status: "error" });
+    },
+    { timeout: 10_000 }
+  );
+}
 
-    if (alreadyGranted) {
-      startGeolocation();
+function subscribeToWeather(notify: () => void) {
+  weatherListeners.add(notify);
+  if (weatherState.status === "idle") {
+    if (localStorage.getItem(CONSENT_KEY) === "granted") {
+      startWeather();
     } else {
-      setState({ status: "consent-needed" });
+      setWeatherState({ status: "consent-needed" });
     }
+  }
 
-    return () => {
-      abortRef.current?.abort();
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-     
-  }, []);
+  return () => {
+    weatherListeners.delete(notify);
+    if (weatherListeners.size > 0) return;
 
-  const grantConsent = () => {
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(CONSENT_KEY, "granted");
-    }
-    startGeolocation();
+    // React can replace every widget in the same commit (e.g. when switching notes).
+    queueMicrotask(() => {
+      if (weatherListeners.size > 0) return;
+      stopWeather?.();
+      stopWeather = undefined;
+      weatherState = idleWeather;
+    });
   };
+}
 
-  return { state, grantConsent };
+function grantConsent() {
+  if (weatherState.status !== "consent-needed") return;
+  localStorage.setItem(CONSENT_KEY, "granted");
+  startWeather();
 }
 
 /**
@@ -167,39 +179,34 @@ function useWeather(): { state: WeatherState; grantConsent: () => void } {
  */
 export const WeatherWidget = memo(function WeatherWidget() {
   const { t } = useTranslation();
-  const { state, grantConsent } = useWeather();
+  const state = useSyncExternalStore(subscribeToWeather, () => weatherState, () => idleWeather);
 
   if (state.status === "consent-needed") {
     return (
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div
-              className="flex items-center gap-1 text-xs font-mono cursor-pointer bg-accent/50 hover:bg-accent px-2 py-1 rounded-md transition-colors text-muted-foreground"
-              data-testid="weather-consent-chip"
-            >
-              <span>📍</span>
-              <span>?</span>
-            </div>
-          </TooltipTrigger>
-          <TooltipContent align="center" sideOffset={5} className="max-w-xs">
-            <div className="space-y-2 text-sm font-sans p-1">
-              {/* TODO: add i18n */}
-              <p className="font-semibold">Weather Widget</p>
-              <p>Location is used for weather data and never stored.</p>
-              <Button
-                size="sm"
-                className="w-full mt-1"
-                onClick={grantConsent}
-                data-testid="weather-consent-allow"
-              >
-                {/* TODO: add i18n */}
-                Allow
-              </Button>
-            </div>
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+      <Dialog>
+        <DialogTrigger asChild>
+          <Button
+            variant="ghost"
+            className="h-auto gap-1 bg-accent/50 px-2 py-1 font-mono text-xs text-muted-foreground"
+            aria-label={t("weather.locationConsent")}
+            data-testid="weather-consent-chip"
+          >
+            <span aria-hidden="true">📍 ?</span>
+          </Button>
+        </DialogTrigger>
+        <DialogContent showCloseButton={false}>
+          <DialogTitle>{t("weather.locationConsent")}</DialogTitle>
+          <DialogDescription>{t("weather.locationDescription")}</DialogDescription>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="outline">{t("common.cancel")}</Button>
+            </DialogClose>
+            <Button onClick={grantConsent} data-testid="weather-consent-allow">
+              {t("weather.allowLocation")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     );
   }
 

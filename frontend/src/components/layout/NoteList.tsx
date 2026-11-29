@@ -27,6 +27,7 @@ import {
   Loader2Icon
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { enUS, ja } from "date-fns/locale";
 import { useState, useEffect, memo } from "react";
 import { useTranslation } from "@/hooks";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -63,7 +64,8 @@ export const NoteList = memo(function NoteList({
   onSearchChange,
   onToggleCollapse,
 }: NoteListProps) {
-  const { t } = useTranslation();
+  const { t, effectiveLanguage } = useTranslation();
+  const dateLocale = effectiveLanguage === "ja" ? ja : enUS;
   const [isEditing, setIsEditing] = useState(false);
   const [editingName, setEditingName] = useState("");
   const [isCreating, setIsCreating] = useState(false);
@@ -271,7 +273,7 @@ export const NoteList = memo(function NoteList({
           {notes.length === 0 ? (
             <div className="p-4 text-center text-muted-foreground text-sm">
               {searchQuery ? (
-                <span>No results found for &quot;{searchQuery}&quot;</span>
+                <span>{t("noteList.noSearchResults").replace("{{query}}", () => searchQuery)}</span>
               ) : (
                 <>
                   {t("noteList.noNotes")}
@@ -310,7 +312,7 @@ export const NoteList = memo(function NoteList({
                         highlight={searchQuery} 
                       />
                     </h3>
-                    <p className="text-xs text-muted-foreground truncate mt-0.5">
+                    <p className="text-xs text-muted-foreground truncate mt-0.5 has-[.search-highlight]:whitespace-normal has-[.search-highlight]:wrap-anywhere">
                       <HighlightedText 
                         text={(note.snippet ?? note.content.slice(0, 50)) || t("noteList.noContent")} 
                         highlight={searchQuery} 
@@ -319,6 +321,7 @@ export const NoteList = memo(function NoteList({
                     <p className="text-xs text-muted-foreground/70 mt-1">
                       {formatDistanceToNow(new Date(note.updated_at), {
                         addSuffix: true,
+                        locale: dateLocale,
                       })}
                     </p>
                   </div>

@@ -85,6 +85,24 @@ describe("useNoteFilter", () => {
     expect(result.current.map((n) => n.id)).toEqual(["2"]);
   });
 
+  it("builds a snippet around the first body match from the latest content", () => {
+    noteBodyStore.set("2", `${"İ".repeat(80)} before Needle after ${"x".repeat(80)}`);
+    const { result } = renderHook(() => useNoteFilter(notes, null, "needle"));
+
+    expect(result.current[0].snippet).toMatch(/^….* before Needle after .*…$/);
+    expect(notes[1].snippet).toBeUndefined();
+
+    act(() => noteBodyStore.set("2", "Needle moved to the beginning"));
+    expect(result.current[0].snippet).toBe("Needle moved to the beginn…");
+  });
+
+  it("keeps the original snippet for title-only matches", () => {
+    const titleMatches = [makeNote({ title: "Needle", snippet: "Original preview" })];
+    const { result } = renderHook(() => useNoteFilter(titleMatches, null, "needle"));
+
+    expect(result.current[0]).toBe(titleMatches[0]);
+  });
+
   it("falls back to n.content when note not in noteBodyStore", () => {
     // Note 3 is not in noteBodyStore, so n.content="baz qux" is used
     const { result } = renderHook(() => useNoteFilter(notes, null, "baz"));

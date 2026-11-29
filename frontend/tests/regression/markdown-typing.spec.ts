@@ -13,10 +13,11 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
 
 import {
+  cleanupWorkspaceFixtures,
   createNoteFixture,
-  deleteNoteFixture,
   waitForWorkspaceSnapshotReady,
   waitForNoteContentFixture,
+  trackWorkspaceFixtures,
 } from '../helpers/apiFixtures';
 
 const SNAPSHOT_WARMUP = { attempts: 12, delayMs: 5000, timeoutMs: 30000 };
@@ -60,6 +61,9 @@ async function switchToLivePreview(layout: Locator, page: Page): Promise<void> {
 }
 
 test.describe('Regression: Markdown typing and live rendering', () => {
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
+
   test.skip(({ isMobile }) => isMobile, 'Editor keyboard tests are desktop-only');
   // WebKit has known differences in CodeMirror keyboard/composition handling;
   // these typing-driven specs run on Chromium only (same policy as editor-ime.spec.ts).
@@ -98,8 +102,6 @@ test.describe('Regression: Markdown typing and live rendering', () => {
     await expect(contentInput).toContainText('two', { timeout: 5000 });
     await contentInput.blur();
     await waitForNoteContentFixture(page, noteId, expectedContent, 30000);
-
-    await deleteNoteFixture(page, noteId);
   });
 
   test('should decorate headings and inline styles while typing (live-preview)', async ({ page, browserName }) => {
@@ -135,8 +137,6 @@ test.describe('Regression: Markdown typing and live rendering', () => {
 
     await contentInput.blur();
     await waitForNoteContentFixture(page, noteId, '# Hello\n**bold** text', 30000);
-
-    await deleteNoteFixture(page, noteId);
   });
 
   test('should render block elements of an existing note (live-preview)', async ({ page, browserName }) => {
@@ -163,7 +163,7 @@ test.describe('Regression: Markdown typing and live rendering', () => {
       '',
       'end',
     ].join('\n');
-    const { noteId, layout, contentInput } = await openNote(page, noteTitle, content);
+    const { layout, contentInput } = await openNote(page, noteTitle, content);
     await switchToLivePreview(layout, page);
 
     // Fenced code block: lines styled, fence markers hidden (cursor is not in the block)
@@ -187,8 +187,6 @@ test.describe('Regression: Markdown typing and live rendering', () => {
 
     // Horizontal rule: --- replaced by the styled rule line
     await expect(contentInput.locator('.cm-md-hr-line')).toBeVisible();
-
-    await deleteNoteFixture(page, noteId);
   });
 
   test('should toggle a task checkbox by click and persist [x] (live-preview)', async ({ page, browserName }) => {
@@ -215,8 +213,6 @@ test.describe('Regression: Markdown typing and live rendering', () => {
 
     await contentInput.blur();
     await waitForNoteContentFixture(page, noteId, '- [x] buy milk\n- [x] pay bills', 30000);
-
-    await deleteNoteFixture(page, noteId);
   });
 
   test('should continue and renumber ordered lists with Enter/Tab/Shift+Tab', async ({ page, browserName }) => {
@@ -244,8 +240,6 @@ test.describe('Regression: Markdown typing and live rendering', () => {
 
     await contentInput.blur();
     await waitForNoteContentFixture(page, noteId, '1. first\n2. second\n3. nested', 30000);
-
-    await deleteNoteFixture(page, noteId);
   });
 
   test('should continue task lists and blockquotes on Enter while typing', async ({ page, browserName }) => {
@@ -276,8 +270,6 @@ test.describe('Regression: Markdown typing and live rendering', () => {
       '- [ ] milk\n- [ ] eggs\n> quote\n> more',
       30000
     );
-
-    await deleteNoteFixture(page, noteId);
   });
 
   test('should render typed GFM table and strikethrough in the preview pane', async ({ page, browserName }) => {
@@ -314,7 +306,5 @@ test.describe('Regression: Markdown typing and live rendering', () => {
       '| Name | Qty |\n| --- | --- |\n| pen | 3 |\n\n~~old~~ new',
       30000
     );
-
-    await deleteNoteFixture(page, noteId);
   });
 });

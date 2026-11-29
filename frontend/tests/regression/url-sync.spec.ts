@@ -1,16 +1,19 @@
 import { test, expect } from '@playwright/test';
 
 import {
+  cleanupWorkspaceFixtures,
   createFolderFixture,
   createNoteFixture,
-  deleteFolderFixture,
-  deleteNoteFixture,
   waitForWorkspaceSnapshotReady,
+  trackWorkspaceFixtures,
 } from '../helpers/apiFixtures';
 
 const SNAPSHOT_WARMUP = { attempts: 12, delayMs: 5000, timeoutMs: 30000 };
 
 test.describe('Regression: URL State Sync (#82)', () => {
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
+
   test.skip(({ isMobile }) => isMobile, 'URL sync is desktop-only');
 
   test('should reflect selected folder and note in URL query params', async ({ page }) => {
@@ -53,9 +56,6 @@ test.describe('Regression: URL State Sync (#82)', () => {
     await expect(layout.getByTestId('editor-title-input')).toHaveValue(noteTitle, { timeout: 30000 });
     await expect(page).toHaveURL(new RegExp(`folder=${folder.id}`));
     await expect(page).toHaveURL(new RegExp(`note=${note.id}`));
-
-    await deleteNoteFixture(page, note.id);
-    await deleteFolderFixture(page, folder.id);
   });
 
   test('should restore folder-only selection on reload', async ({ page }) => {
@@ -84,8 +84,6 @@ test.describe('Regression: URL State Sync (#82)', () => {
 
     await expect(layout.getByTestId(`sidebar-folder-item-${folder.id}`)).toBeVisible({ timeout: 30000 });
     await expect(page).toHaveURL(new RegExp(`folder=${folder.id}`));
-
-    await deleteFolderFixture(page, folder.id);
   });
 
   test('should keep the note in All Notes and its own folder, then clear it in a different folder (#194)', async ({ page }) => {
@@ -135,9 +133,5 @@ test.describe('Regression: URL State Sync (#82)', () => {
     await expect(page).toHaveURL(new RegExp(`folder=${folderB.id}`), { timeout: 10000 });
     await expect(page).not.toHaveURL(/[?&]note=/);
     await expect(title).toHaveCount(0);
-
-    await deleteNoteFixture(page, note.id);
-    await deleteFolderFixture(page, folderA.id);
-    await deleteFolderFixture(page, folderB.id);
   });
 });

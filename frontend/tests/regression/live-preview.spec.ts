@@ -1,15 +1,19 @@
 import { test, expect } from '@playwright/test';
 
 import {
+  cleanupWorkspaceFixtures,
   createNoteFixture,
-  deleteNoteFixture,
   waitForWorkspaceSnapshotReady,
+  trackWorkspaceFixtures,
 } from '../helpers/apiFixtures';
 
 const SNAPSHOT_WARMUP = { attempts: 12, delayMs: 5000, timeoutMs: 30000 };
 const DISPLAY_MODE_KEY = 'editor-display-mode';
 
 test.describe('Regression: Live-Preview Hybrid Editor (#81)', () => {
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
+
   test.skip(({ isMobile }) => isMobile, 'Editor display mode is desktop-only');
 
   test.beforeEach(async ({ page }) => {
@@ -24,7 +28,7 @@ test.describe('Regression: Live-Preview Hybrid Editor (#81)', () => {
 
     const noteTitle = `regression-live-preview-${Date.now()}`;
     await page.goto('/');
-    const note = await createNoteFixture(page, {
+    await createNoteFixture(page, {
       title: noteTitle,
       content: '# Heading\n\n- List item\n\n`code`',
     });
@@ -73,8 +77,6 @@ test.describe('Regression: Live-Preview Hybrid Editor (#81)', () => {
     // Toggle back to raw
     await toggleAfterReload.click();
     await expect(toggleAfterReload).toHaveAttribute('aria-label', /live.?preview|ライブプレビュー/i, { timeout: 5000 });
-
-    await deleteNoteFixture(page, note.id);
   });
 
   test('should toggle preview pane and show/hide editor pane buttons', async ({ page, browserName }) => {
@@ -83,7 +85,7 @@ test.describe('Regression: Live-Preview Hybrid Editor (#81)', () => {
 
     const noteTitle = `regression-preview-pane-${Date.now()}`;
     await page.goto('/');
-    const note = await createNoteFixture(page, {
+    await createNoteFixture(page, {
       title: noteTitle,
       content: '# Preview Pane Test\n\nThis should render in the preview.',
     });
@@ -119,7 +121,5 @@ test.describe('Regression: Live-Preview Hybrid Editor (#81)', () => {
     // Close preview pane
     await previewToggle.click();
     await expect(layout.getByTestId('editor-hide-button')).not.toBeVisible({ timeout: 10000 });
-
-    await deleteNoteFixture(page, note.id);
   });
 });

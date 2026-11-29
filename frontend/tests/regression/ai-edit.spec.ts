@@ -1,16 +1,20 @@
 import { test, expect } from '@playwright/test';
 
 import {
+  cleanupWorkspaceFixtures,
   createNoteFixture,
-  deleteNoteFixture,
   getNoteFixture,
   waitForWorkspaceSnapshotReady,
+  trackWorkspaceFixtures,
 } from '../helpers/apiFixtures';
 import { waitForWorkspaceChange } from '../helpers/workspaceSync';
 
 const SNAPSHOT_WARMUP = { attempts: 12, delayMs: 5000, timeoutMs: 30000 };
 
 test.describe('Regression: AI Edit (#78 / #79 contentOverride scope)', () => {
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
+
   // AI responses are slow and flaky on WebKit; chromium only
   test.skip(({ browserName }) => browserName === 'webkit');
   test.skip(({ isMobile }) => isMobile, 'AI Edit UI is desktop-only');
@@ -104,8 +108,6 @@ test.describe('Regression: AI Edit (#78 / #79 contentOverride scope)', () => {
     const updatedNote = await getNoteFixture(page, note.id);
     expect(updatedNote.content).not.toBe(originalContent);
     expect(updatedNote.content.trim()).toBe(mockedEditedContent);
-
-    await deleteNoteFixture(page, note.id);
   });
 
   test('should reject edit — leaving original content unchanged', async ({ page }) => {
@@ -181,8 +183,6 @@ test.describe('Regression: AI Edit (#78 / #79 contentOverride scope)', () => {
     // Content must remain the original
     const noteAfterReject = await getNoteFixture(page, note.id);
     expect(noteAfterReject.content).toBe(originalContent);
-
-    await deleteNoteFixture(page, note.id);
   });
 
   test('should not corrupt Note B when switching notes during AI Edit of Note A (#79)', async ({ page }) => {
@@ -194,7 +194,7 @@ test.describe('Regression: AI Edit (#78 / #79 contentOverride scope)', () => {
     const contentB = 'Note B content that must not be touched.';
 
     await page.goto('/');
-    const noteA = await createNoteFixture(page, { title: noteTitleA, content: contentA });
+    await createNoteFixture(page, { title: noteTitleA, content: contentA });
     const noteB = await createNoteFixture(page, { title: noteTitleB, content: contentB });
 
     await waitForWorkspaceSnapshotReady(page, SNAPSHOT_WARMUP);
@@ -231,9 +231,5 @@ test.describe('Regression: AI Edit (#78 / #79 contentOverride scope)', () => {
     // Note B content must be intact
     const noteBAfter = await getNoteFixture(page, noteB.id);
     expect(noteBAfter.content, 'Note B must not be corrupted by Note A AI Edit (contentOverride scope bug)').toBe(contentB);
-
-    // Note A's content may or may not have been updated — either is fine as long as B is safe
-    await deleteNoteFixture(page, noteA.id);
-    await deleteNoteFixture(page, noteB.id);
   });
 });

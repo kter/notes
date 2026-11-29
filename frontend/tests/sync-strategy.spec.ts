@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { deleteNoteFixture } from './helpers/apiFixtures';
+import { cleanupWorkspaceFixtures, trackWorkspaceFixtures } from './helpers/apiFixtures';
 
 interface WorkspaceChangesResponse {
   applied?: Array<{ note?: { id?: string } }>;
@@ -9,7 +9,7 @@ async function createSyncedNote(
   page: Page,
   noteList: Locator,
   editorLayout: Locator,
-): Promise<{ id: string; titleInput: Locator }> {
+): Promise<Locator> {
   const createResponsePromise = page.waitForResponse((response) => {
     if (!response.url().includes('/api/workspace/changes') || response.request().method() !== 'POST') {
       return false;
@@ -45,14 +45,14 @@ async function createSyncedNote(
     timeout: 60000,
   });
 
-  return { id: noteId!, titleInput };
+  return titleInput;
 }
 
 test.describe('Sync Strategy', () => {
-  let createdNoteId: string | null = null;
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
 
   test.beforeEach(async ({ page, isMobile }) => {
-    createdNoteId = null;
     // Navigate to the app
     await page.goto('/');
 
@@ -67,16 +67,6 @@ test.describe('Sync Strategy', () => {
     await expect(addNoteButton).toBeVisible({ timeout: 30000 });
   });
 
-  test.afterEach(async ({ page }) => {
-    if (!createdNoteId) return;
-
-    try {
-      await deleteNoteFixture(page, createdNoteId);
-    } catch (error) {
-      console.warn('[sync-strategy.spec] failed to clean up note:', error);
-    }
-  });
-
   test('should save locally immediately and sync to server after delay', async ({ page, isMobile, browserName }) => {
     if (isMobile) test.skip(); // Flaky on mobile due to keyboard/viewport issues hiding status bar
     if (browserName === 'webkit') test.skip(); // Timing-based status assertions are flaky on WebKit
@@ -85,9 +75,7 @@ test.describe('Sync Strategy', () => {
     // Create a new note to test with
     const noteList = isMobile ? page.getByTestId('mobile-layout-notes') : page.getByTestId('desktop-layout');
     const editorLayout = isMobile ? page.getByTestId('mobile-layout-editor') : page.getByTestId('desktop-layout');
-    const createdNote = await createSyncedNote(page, noteList, editorLayout);
-    createdNoteId = createdNote.id;
-    const { titleInput } = createdNote;
+    const titleInput = await createSyncedNote(page, noteList, editorLayout);
 
     // Type in title
     await titleInput.fill('Sync Test Note');
@@ -129,9 +117,7 @@ test.describe('Sync Strategy', () => {
     // Create new note
     const noteList = isMobile ? page.getByTestId('mobile-layout-notes') : page.getByTestId('desktop-layout');
     const editorLayout = isMobile ? page.getByTestId('mobile-layout-editor') : page.getByTestId('desktop-layout');
-    const createdNote = await createSyncedNote(page, noteList, editorLayout);
-    createdNoteId = createdNote.id;
-    const { titleInput } = createdNote;
+    const titleInput = await createSyncedNote(page, noteList, editorLayout);
 
     // Type something
     await titleInput.fill('Blur Test');

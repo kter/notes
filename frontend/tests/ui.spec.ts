@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-import { waitForWorkspaceSnapshotReady } from './helpers/apiFixtures';
+import { cleanupWorkspaceFixtures, trackWorkspaceFixtures, waitForWorkspaceSnapshotReady } from './helpers/apiFixtures';
 import { getAppliedEntityId, isWorkspaceChangeRequest, waitForWorkspaceChange } from './helpers/workspaceSync';
 
 async function prepareWorkspaceUi(page: Parameters<typeof waitForWorkspaceSnapshotReady>[0]): Promise<void> {
@@ -26,6 +26,8 @@ async function expectVisibleWithReload(
 }
 
 test.describe('UI Loading States', () => {
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
 
   test('should show loading state when creating a folder', async ({ page, isMobile, browserName }) => {
     test.skip(isMobile, 'Desktop only');
@@ -86,6 +88,7 @@ test.describe('UI Loading States', () => {
       }
     });
 
+    const createNotePromise = waitForWorkspaceChange(page, 'note', 'create');
     await addNoteButton.click();
 
     // 2. Check for disabled state and loader
@@ -100,5 +103,6 @@ test.describe('UI Loading States', () => {
       // 3. Wait for completion by confirming the editor has opened.
       await expect(page.getByTestId('desktop-layout').getByTestId('editor-title-input')).toBeVisible({ timeout: 20000 });
     }
+    await createNotePromise;
   });
 });

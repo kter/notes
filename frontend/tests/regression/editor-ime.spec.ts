@@ -1,17 +1,21 @@
 import { test, expect } from '@playwright/test';
 
 import {
+  cleanupWorkspaceFixtures,
   createNoteFixture,
-  deleteNoteFixture,
   getNoteFixture,
   waitForWorkspaceSnapshotReady,
   waitForNoteContentFixture,
+  trackWorkspaceFixtures,
 } from '../helpers/apiFixtures';
 import { waitForWorkspaceChange } from '../helpers/workspaceSync';
 
 const SNAPSHOT_WARMUP = { attempts: 12, delayMs: 5000, timeoutMs: 30000 };
 
 test.describe('Regression: Editor IME and CodeMirror keyboard behavior', () => {
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
+
   test.skip(({ isMobile }) => isMobile, 'Editor keyboard tests are desktop-only');
   // WebKit has known differences in composition event handling
   // and caret-color CSS behaviour; run on chromium only.
@@ -52,8 +56,6 @@ test.describe('Regression: Editor IME and CodeMirror keyboard behavior', () => {
     // Persist and verify via API
     await contentInput.blur();
     await waitForNoteContentFixture(page, note.id, '日本語テスト', 30000);
-
-    await deleteNoteFixture(page, note.id);
   });
 
   test('should continue a markdown list on Enter (markdownListContinuation extension)', async ({ page, browserName }) => {
@@ -97,8 +99,6 @@ test.describe('Regression: Editor IME and CodeMirror keyboard behavior', () => {
     await contentInput.blur();
     await updateWaiter;
     await waitForNoteContentFixture(page, note.id, expectedContent, 30000);
-
-    await deleteNoteFixture(page, note.id);
   });
 
   test('should not add list markers to non-list lines (exit-on-empty regression)', async ({ page, browserName }) => {
@@ -144,8 +144,6 @@ test.describe('Regression: Editor IME and CodeMirror keyboard behavior', () => {
     const savedNote = await getNoteFixture(page, note.id);
     expect(savedNote.content).toContain('Normal text after list extra');
     expect(savedNote.content).not.toMatch(/- Normal text/);
-
-    await deleteNoteFixture(page, note.id);
   });
 
   test('should not misplace Japanese IME input when next line also has a bullet (Issue #89)', async ({ page, browserName }) => {
@@ -208,7 +206,5 @@ test.describe('Regression: Editor IME and CodeMirror keyboard behavior', () => {
     expect(savedLines[0]).toContain('日本語');
     const savedLeaked = savedLines.slice(1).some((l: string) => l.includes('日本語'));
     expect(savedLeaked, 'saved content must not have Japanese on other lines').toBe(false);
-
-    await deleteNoteFixture(page, note.id);
   });
 });

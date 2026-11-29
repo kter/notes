@@ -1,9 +1,12 @@
 import { test, expect } from '@playwright/test';
 
-import { createNoteFixture } from './helpers/apiFixtures';
+import { cleanupWorkspaceFixtures, createNoteFixture, trackWorkspaceFixtures } from './helpers/apiFixtures';
 import { getAppliedEntityId, waitForWorkspaceChange } from './helpers/workspaceSync';
 
 test.describe('Mobile Comprehensive Scenario', () => {
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
+
   // Mobile testing requires isMobile to be true
   test.skip(({ isMobile }) => !isMobile, 'This test is only for mobile viewports');
 
@@ -51,7 +54,7 @@ test.describe('Mobile Comprehensive Scenario', () => {
     await expect(page.getByRole('heading', { level: 2, name: new RegExp(folderName, 'i') })).toBeVisible({ timeout: 20000 });
 
     const notesLayout = page.getByTestId('mobile-layout-notes');
-    const noteItem = notesLayout.locator('[data-testid^="note-list-item-"]').filter({ hasText: noteTitle }).first();
+    const noteItem = notesLayout.getByTestId(`note-list-item-${createdNote.id}`);
     await expect(noteItem).toBeVisible({ timeout: 20000 });
     await noteItem.click();
 

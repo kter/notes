@@ -11,7 +11,7 @@
  *   UI の setMobileView を依存として受け取る。
  */
 import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
 import type { MobileView } from "@/components/layout";
 import { useNoteFilter } from "@/hooks/useNoteFilter";
@@ -36,7 +36,6 @@ export function useWorkspaceNavigationState({
   notes,
   setMobileView,
 }: NavigationStateOptions) {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const urlNoteId = searchParams.get("note");
@@ -96,9 +95,9 @@ export function useWorkspaceNavigationState({
       }
       setSearchQuery("");
       setMobileView("notes");
-      router.push(buildHref(id, noteId), { scroll: false });
+      window.history.pushState(null, "", buildHref(id, noteId));
     },
-    [router, buildHref, selectedNote, selectedNoteId, setMobileView]
+    [buildHref, selectedNote, selectedNoteId, setMobileView]
   );
 
   const handleSelectNote = useCallback(
@@ -106,9 +105,9 @@ export function useWorkspaceNavigationState({
       setSelectedNoteId(id);
       setContentOverride(null);
       if (id) setMobileView("editor");
-      router.push(buildHref(selectedFolderId, id), { scroll: false });
+      window.history.pushState(null, "", buildHref(selectedFolderId, id));
     },
-    [router, buildHref, selectedFolderId, setMobileView]
+    [buildHref, selectedFolderId, setMobileView]
   );
 
   const selectedFolder = useMemo(

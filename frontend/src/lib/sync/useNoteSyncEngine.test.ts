@@ -3,11 +3,12 @@ import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api";
-import { notesDB } from "@/lib/indexedDB";
+import { notesDB, type PendingChange } from "@/lib/indexedDB";
 import { syncQueue } from "@/lib/syncQueue";
 import { calculateHash } from "@/lib/utils";
-import type { Note } from "@/types";
+import type { Note, WorkspaceChangesResponse } from "@/types";
 import { noteBodyStore } from "./noteBodyStore";
+import { mockWorkspaceServer } from "./workspaceServer.test-support";
 
 const getApiMock = vi.fn();
 const getWorkspaceSyncRequestMetadataMock = vi.fn(() => ({
@@ -38,6 +39,9 @@ vi.mock("@/hooks/useTranslation", () => ({
   }),
 }));
 
+const queued = new Map<string, PendingChange>();
+const cached = new Map<string, Note>();
+
 vi.mock("@/lib/indexedDB", () => ({
   notesDB: {
     saveNote: vi.fn(),
@@ -47,12 +51,9 @@ vi.mock("@/lib/indexedDB", () => ({
     saveNotes: vi.fn(),
     saveFolders: vi.fn(),
     deleteFolder: vi.fn(),
-  },
-}));
-
-vi.mock("@/lib/syncQueue", () => ({
-  syncQueue: {
-    addChange: vi.fn(),
+    getPendingChanges: vi.fn(),
+    mergePendingChange: vi.fn(),
+    removePendingChange: vi.fn(),
   },
 }));
 
@@ -60,13 +61,10 @@ vi.mock("@/lib/utils", () => ({
   calculateHash: vi.fn(),
 }));
 
-vi.mock("@/lib/workspaceSync", () => ({
-  persistWorkspaceSnapshot: vi.fn().mockResolvedValue(undefined),
-  persistWorkspaceSnapshotIncremental: vi.fn().mockResolvedValue(undefined),
-  refreshWorkspaceSnapshot: (...args: unknown[]) =>
-    refreshWorkspaceSnapshotMock(...args),
+vi.mock("@/lib/workspaceSync", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/workspaceSync")>(),
+  refreshWorkspaceSnapshot: (...args: unknown[]) => refreshWorkspaceSnapshotMock(...args),
   getWorkspaceSyncRequestMetadata: () => getWorkspaceSyncRequestMetadataMock(),
-  withSnippet: (note: Note) => ({ ...note, snippet: (note.content ?? "").slice(0, 80) }),
 }));
 
 const notifySessionExpiredMock = vi.fn();
@@ -105,6 +103,7 @@ function useNoteSyncEngineHarness(
     selectedNoteId,
     setSelectedNoteId,
     ...useNoteSyncEngine({
+      notes,
       setNotes,
       selectedFolderId,
       selectedNoteId,
@@ -118,14 +117,31 @@ describe("useNoteSyncEngine", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(calculateHash).mockResolvedValue("hash-123");
-    vi.mocked(notesDB.saveNote).mockResolvedValue();
-    vi.mocked(notesDB.saveNoteBody).mockResolvedValue();
-    vi.mocked(notesDB.deleteNote).mockResolvedValue();
-    vi.mocked(notesDB.getNote).mockResolvedValue(undefined);
-    vi.mocked(notesDB.saveNotes).mockResolvedValue();
+    queued.clear();
+    cached.clear();
+    noteBodyStore.delete("note-1");
+    vi.mocked(notesDB.getPendingChanges).mockImplementation(async () =>
+      structuredClone([...queued.values()])
+    );
+    vi.mocked(notesDB.mergePendingChange).mockImplementation(async (merge) => {
+      const { change, remove } = merge(structuredClone([...queued.values()]));
+      for (const id of remove) queued.delete(id);
+      if (change) queued.set(change.id, structuredClone(change));
+      return change;
+    });
+    vi.mocked(notesDB.removePendingChange).mockImplementation(async (id) => { queued.delete(id); });
+    vi.mocked(notesDB.saveNote).mockImplementation(async (note) => { cached.set(note.id, note); });
+    vi.mocked(notesDB.saveNoteBody).mockImplementation(async (id, content) => {
+      const note = cached.get(id);
+      if (note) cached.set(id, { ...note, content });
+    });
+    vi.mocked(notesDB.deleteNote).mockImplementation(async (id) => { cached.delete(id); });
+    vi.mocked(notesDB.getNote).mockImplementation(async (id) => cached.get(id));
+    vi.mocked(notesDB.saveNotes).mockImplementation(async (notes) => {
+      for (const note of notes) cached.set(note.id, note);
+    });
     vi.mocked(notesDB.saveFolders).mockResolvedValue();
     vi.mocked(notesDB.deleteFolder).mockResolvedValue();
-    vi.mocked(syncQueue.addChange).mockResolvedValue();
     onSnapshotSyncedMock.mockReset();
     Object.defineProperty(window.navigator, "onLine", {
       configurable: true,
@@ -248,11 +264,9 @@ describe("useNoteSyncEngine", () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
 
-    expect(syncQueue.addChange).toHaveBeenCalledWith("update", "note", initialNote.id, {
-      content: "Offline update",
-    }, {
-      expectedVersion: 1,
-    });
+    expect([...queued.values()]).toMatchObject([{
+      type: "update", entityId: initialNote.id, data: { content: "Offline update" }, expectedVersion: 1,
+    }]);
     expect(result.current.syncStatus.remote).toBe("failed");
     expect(result.current.syncStatus.lastError).toBe("Cannot sync while offline");
 
@@ -432,6 +446,7 @@ describe("useNoteSyncEngine", () => {
           entity: "note",
           operation: "update",
           entity_id: initialNote.id,
+          client_mutation_id: expect.any(String),
           expected_version: 1,
           payload: { content: "second draft" },
         },
@@ -440,6 +455,155 @@ describe("useNoteSyncEngine", () => {
     expect(result.current.syncStatus.remote).toBe("synced");
 
     vi.useRealTimers();
+  });
+
+  it("sends only the latest edit after the in-flight save supplies its version", async () => {
+    const initialNote = buildNote();
+    cached.set(initialNote.id, initialNote);
+    const server = mockWorkspaceServer([initialNote]);
+    let release!: (response: WorkspaceChangesResponse) => void;
+    const firstResponse = new Promise<WorkspaceChangesResponse>((resolve) => { release = resolve; });
+    server.applyWorkspaceChanges.mockReturnValueOnce(firstResponse);
+    getApiMock.mockResolvedValue(server);
+    const { result } = renderHook(() => useNoteSyncEngineHarness([initialNote]));
+
+    await act(async () => {
+      await result.current.handleUpdateNote(initialNote.id, { content: "A" }, { immediate: true });
+    });
+    await act(async () => {
+      await result.current.handleUpdateNote(initialNote.id, { content: "A B" }, { immediate: true });
+      await result.current.handleUpdateNote(initialNote.id, { content: "A B C" }, { immediate: true });
+    });
+
+    expect(server.applyWorkspaceChanges).toHaveBeenCalledTimes(1);
+    expect(cached.get(initialNote.id)?.content).toBe("A B C");
+    expect([...queued.values()]).toMatchObject([{ data: { content: "A B C" } }]);
+    const [firstRequest] = server.applyWorkspaceChanges.mock.calls[0];
+    await act(async () => {
+      release(server.apply(firstRequest));
+      await result.current.triggerServerSync(initialNote.id);
+    });
+
+    expect(server.applyWorkspaceChanges.mock.calls.map(([request]) => request.changes)).toMatchObject([
+      [{ expected_version: 1, payload: { content: "A" } }],
+      [{ expected_version: 2, payload: { content: "A B C" } }],
+    ]);
+    expect(onSnapshotSyncedMock).toHaveBeenCalledTimes(1);
+    expect(server.conflicts).not.toHaveBeenCalled();
+    expect(server.notes.get(initialNote.id)?.content).toBe("A B C");
+    expect(cached.get(initialNote.id)?.content).toBe("A B C");
+    expect(queued.size).toBe(0);
+  });
+
+  it("sends an immediate edit that arrives after the previous save releases its lock", async () => {
+    const note = buildNote();
+    const server = mockWorkspaceServer([note]);
+    getApiMock.mockResolvedValue(server);
+    const { result } = renderHook(() => useNoteSyncEngineHarness([note]));
+    const withNoteSave = syncQueue.withNoteSave.bind(syncQueue);
+    const saveSpy = vi.spyOn(syncQueue, "withNoteSave").mockImplementationOnce(async (id, save) => {
+      const saved = await withNoteSave(id, save);
+      // The save loop has exited, but the hook still holds the old promise.
+      await result.current.handleUpdateNote(id, { content: "Latest edit" }, { immediate: true });
+      return saved;
+    });
+
+    try {
+      await act(async () => {
+        await result.current.handleUpdateNote(note.id, { content: "First edit" }, { immediate: true });
+      });
+
+      expect(server.applyWorkspaceChanges.mock.calls.map(([request]) => request.changes)).toMatchObject([
+        [{ expected_version: 1, payload: { content: "First edit" } }],
+        [{ expected_version: 2, payload: { content: "Latest edit" } }],
+      ]);
+      expect(server.notes.get(note.id)?.content).toBe("Latest edit");
+      expect(queued.size).toBe(0);
+    } finally {
+      saveSpy.mockRestore();
+    }
+  });
+
+  it.each([false, true])("coalesces two offline edits after a TypeError (initial save committed: %s)", async (committed) => {
+    vi.useFakeTimers();
+    try {
+      const note = buildNote();
+      cached.set(note.id, note);
+      const server = mockWorkspaceServer([note]);
+      server.applyWorkspaceChanges.mockImplementationOnce(async (request) => {
+        if (committed) server.apply(request);
+        throw new TypeError("Connection lost");
+      });
+      getApiMock.mockResolvedValue(server);
+      const { result } = renderHook(() => useNoteSyncEngineHarness([note]));
+
+      await act(async () => {
+        await result.current.handleUpdateNote(note.id, { title: "Renamed", content: "first" }, { immediate: true });
+        await result.current.triggerServerSync(note.id);
+      });
+      const [initialId] = queued.keys();
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+      for (const content of ["offline 1", "offline 2"]) {
+        await act(async () => {
+          await result.current.handleUpdateNote(note.id, { content });
+          await vi.advanceTimersByTimeAsync(5000);
+        });
+        expect([...queued.values()]).toMatchObject([{ data: { title: "Renamed", content } }]);
+        expect(queued.has(initialId)).toBe(false);
+      }
+
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+      expect(await syncQueue.processQueue(server)).toMatchObject({ success: true, syncedCount: 1 });
+      expect(server.conflicts).not.toHaveBeenCalled();
+      expect(server.notes.get(note.id)).toMatchObject({ title: "Renamed", content: "offline 2" });
+      expect(queued.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a keystroke when the queue drain acknowledges an older mutation", async () => {
+    vi.useFakeTimers();
+    try {
+      const note = buildNote();
+      const queuedNote = { ...note, content: "queued edit" };
+      cached.set(note.id, queuedNote);
+      const oldChange = await syncQueue.addChange("update", "note", note.id, { content: queuedNote.content }, { expectedVersion: note.version });
+      const server = mockWorkspaceServer([note]);
+      let release!: (response: WorkspaceChangesResponse) => void;
+      server.applyWorkspaceChanges.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+      getApiMock.mockResolvedValue(server);
+      const { result } = renderHook(() => useNoteSyncEngineHarness([queuedNote]));
+      const drain = syncQueue.processQueue(server, { onSnapshotSynced: onSnapshotSyncedMock });
+      await vi.waitFor(() => expect(server.applyWorkspaceChanges).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        await result.current.handleUpdateNote(note.id, { content: "new keystroke" });
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(server.applyWorkspaceChanges).toHaveBeenCalledTimes(1);
+      expect(cached.get(note.id)?.content).toBe("new keystroke");
+
+      await act(async () => {
+        release(server.apply(server.applyWorkspaceChanges.mock.calls[0][0]));
+        await drain;
+        expect(cached.get(note.id)?.content).toBe("new keystroke");
+        expect(onSnapshotSyncedMock).toHaveBeenCalledWith(expect.objectContaining({
+          notes: [expect.objectContaining({ content: "new keystroke" })],
+        }));
+        await result.current.triggerServerSync(note.id);
+      });
+      expect(server.applyWorkspaceChanges.mock.calls[1][0].changes).toMatchObject([
+        { expected_version: 2, payload: { content: "new keystroke" } },
+      ]);
+      expect(server.applyWorkspaceChanges.mock.calls[1][0].changes[0].client_mutation_id).not.toBe(oldChange?.id);
+      expect(server.conflicts).not.toHaveBeenCalled();
+      expect(cached.get(note.id)?.content).toBe("new keystroke");
+      expect(server.notes.get(note.id)?.content).toBe("new keystroke");
+      expect(queued.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("coalesces a rapid title + content edit into a single change so neither field is lost", async () => {
@@ -500,6 +664,7 @@ describe("useNoteSyncEngine", () => {
           entity: "note",
           operation: "update",
           entity_id: initialNote.id,
+          client_mutation_id: expect.any(String),
           expected_version: 1,
           payload: { title: "New Title", content: "New body" },
         },
@@ -560,6 +725,22 @@ describe("useNoteSyncEngine", () => {
     });
 
     expect(result.current.syncStatus.local).toBe("failed");
+    expect(result.current.syncStatus.lastError).toBe("Failed to save locally");
+  });
+
+  it("does not restart the save immediately when reading the cached note fails", async () => {
+    const note = buildNote();
+    const server = mockWorkspaceServer([note]);
+    getApiMock.mockResolvedValue(server);
+    vi.mocked(notesDB.getNote).mockRejectedValueOnce(new Error("indexeddb unavailable"));
+    const { result } = renderHook(() => useNoteSyncEngineHarness([note]));
+
+    await act(async () => {
+      await result.current.handleUpdateNote(note.id, { content: "New edit" }, { immediate: true });
+    });
+
+    expect(notesDB.getNote).toHaveBeenCalledTimes(1);
+    expect(server.applyWorkspaceChanges).not.toHaveBeenCalled();
     expect(result.current.syncStatus.lastError).toBe("Failed to save locally");
   });
 
@@ -638,11 +819,12 @@ describe("useNoteSyncEngine", () => {
 
     await waitFor(() => {
       expect(refreshWorkspaceSnapshotMock).toHaveBeenCalledWith(apiClient, {
-        onSnapshotSynced: onSnapshotSyncedMock,
+        onSnapshotSynced: expect.any(Function),
+        isNoteDirty: expect.any(Function),
       });
     });
 
-    expect(syncQueue.addChange).not.toHaveBeenCalled();
+    expect(queued.size).toBe(0);
     expect(result.current.syncStatus.remote).toBe("failed");
     expect(result.current.syncStatus.lastError).toBe("Conflict reloaded");
   });
@@ -700,6 +882,9 @@ describe("useNoteSyncEngine", () => {
       expect(result.current.syncStatus.remote).toBe("synced");
       expect(result.current.syncStatus.retryCountdown).toBeUndefined();
       expect(applyWorkspaceChanges).toHaveBeenCalledTimes(2);
+      expect(applyWorkspaceChanges.mock.calls[1][0].changes).toEqual(
+        applyWorkspaceChanges.mock.calls[0][0].changes
+      );
 
       vi.useRealTimers();
     });

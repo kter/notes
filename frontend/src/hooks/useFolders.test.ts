@@ -89,7 +89,7 @@ describe("useFolders", () => {
     vi.mocked(notesDB.saveFolders).mockResolvedValue();
     vi.mocked(notesDB.saveNotes).mockResolvedValue();
     vi.mocked(notesDB.deleteNote).mockResolvedValue();
-    vi.mocked(syncQueue.addChange).mockResolvedValue();
+    vi.mocked(syncQueue.addChange).mockResolvedValue(undefined);
     onSnapshotSyncedMock.mockReset();
     Object.defineProperty(window.navigator, "onLine", {
       configurable: true,

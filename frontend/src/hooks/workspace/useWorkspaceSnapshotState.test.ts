@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Folder, Note } from "@/types";
@@ -18,6 +18,7 @@ vi.mock("@/lib/indexedDB", () => ({
   notesDB: {
     getAllFolders: vi.fn(),
     getAllNotes: vi.fn(),
+    getPendingChanges: vi.fn().mockResolvedValue([]),
   },
 }));
 
@@ -94,6 +95,36 @@ describe("useWorkspaceSnapshotState", () => {
 
     await waitFor(() => expect(getWorkspaceSnapshot).toHaveBeenCalled());
     expect(getWorkspaceSnapshot).toHaveBeenCalledWith(undefined);
+  });
+
+  it("can retry a failed first snapshot and load the workspace", async () => {
+    const note = buildNote();
+    getWorkspaceSnapshot.mockRejectedValueOnce(new Error("Service unavailable"));
+    getWorkspaceSnapshot.mockResolvedValueOnce({
+      folders: [], notes: [note], cursor: "c2", server_time: note.updated_at,
+    });
+
+    const { result } = renderHook(() => useWorkspaceSnapshotState(true));
+    await waitFor(() => expect(result.current.hasLoadError).toBe(true));
+    expect(result.current.notes).toEqual([]);
+
+    act(() => result.current.retryLoad());
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.hasLoadError).toBe(false);
+    expect(result.current.notes).toEqual([note]);
+    expect(getWorkspaceSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps cached notes visible when refreshing the snapshot fails", async () => {
+    const note = buildNote();
+    vi.mocked(notesDB.getAllNotes).mockResolvedValue([note]);
+    getWorkspaceSnapshot.mockRejectedValueOnce(new Error("Service unavailable"));
+    const { result } = renderHook(() => useWorkspaceSnapshotState(true));
+
+    await waitFor(() => expect(result.current.isRefreshing).toBe(false));
+    expect(result.current.hasLoadError).toBe(false);
+    expect(result.current.notes).toEqual([note]);
   });
 
   it("requests a delta when a cursor and a local cache both exist", async () => {

@@ -54,6 +54,7 @@ describe("useWorkspaceState", () => {
     vi.clearAllMocks();
     searchParamsStub.delete("note");
     searchParamsStub.delete("folder");
+    window.history.replaceState(null, "", "/");
 
     useWorkspaceSnapshotStateMock.mockReturnValue({
       folders: [{ id: "folder-1", name: "Folder 1" }, { id: "folder-2", name: "Folder 2" }],
@@ -128,6 +129,17 @@ describe("useWorkspaceState", () => {
 
     expect(result.current.selectedNoteId).toBe("note-1");
     expect(result.current.mobileView).toBe("editor");
+  });
+
+  it("reports a pending queue in the editor while the note engine is idle", () => {
+    useOfflineSyncMock.mockReturnValueOnce({
+      isOnline: true,
+      syncStatus: "idle",
+      lastErrorMessage: null,
+      pendingChangesCount: 1,
+    });
+    const { result } = renderHook(() => useWorkspaceState(true));
+    expect(result.current.syncStatus.remote).toBe("unsynced");
   });
 
   it("triggers immediate server sync when accepting an AI edit", () => {
@@ -384,20 +396,22 @@ describe("useWorkspaceState", () => {
   });
 
   describe("URL sync", () => {
-    it("handleSelectNote pushes /?note=<id> to router", () => {
+    it("updates the URL when a note is selected", () => {
       const { result } = renderHook(() => useWorkspaceState(true));
 
       act(() => {
         result.current.handleSelectNote("note-1");
       });
 
-      expect(pushMock).toHaveBeenCalledWith("/?note=note-1", { scroll: false });
+      expect(window.location.search).toBe("?note=note-1");
+      expect(pushMock).not.toHaveBeenCalled();
     });
 
     it("clears the selected note and its URL param when switching folders", () => {
       searchParamsStub.set("folder", "folder-1");
       searchParamsStub.set("note", "note-1");
       const { result } = renderHook(() => useWorkspaceState(true));
+      const pushState = vi.spyOn(window.history, "pushState").mockImplementation(() => {});
 
       act(() => {
         result.current.handleSelectFolder("folder-2");
@@ -406,7 +420,27 @@ describe("useWorkspaceState", () => {
       expect(result.current.selectedFolderId).toBe("folder-2");
       expect(result.current.selectedNoteId).toBeNull();
       expect(result.current.selectedNote).toBeNull();
-      expect(pushMock).toHaveBeenCalledWith("/?folder=folder-2", { scroll: false });
+      expect(pushState).toHaveBeenLastCalledWith(null, "", "/?folder=folder-2");
+      expect(pushMock).not.toHaveBeenCalled();
+      pushState.mockRestore();
+    });
+
+    it("switches folders offline through browser history without the Next router", () => {
+      searchParamsStub.set("note", "note-1");
+      const { result } = renderHook(() => useWorkspaceState(true));
+      const pushState = vi.spyOn(window.history, "pushState").mockImplementation(() => {});
+      const onLine = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+
+      act(() => {
+        result.current.handleSelectFolder("folder-1");
+      });
+
+      expect(result.current.selectedFolderId).toBe("folder-1");
+      expect(result.current.selectedNoteId).toBe("note-1");
+      expect(pushState).toHaveBeenLastCalledWith(null, "", "/?folder=folder-1&note=note-1");
+      expect(pushMock).not.toHaveBeenCalled();
+      pushState.mockRestore();
+      onLine.mockRestore();
     });
 
     it.each([
@@ -417,6 +451,7 @@ describe("useWorkspaceState", () => {
       if (from) searchParamsStub.set("folder", from);
       searchParamsStub.set("note", "note-1");
       const { result } = renderHook(() => useWorkspaceState(true));
+      const pushState = vi.spyOn(window.history, "pushState").mockImplementation(() => {});
 
       act(() => {
         result.current.handleSelectFolder(to);
@@ -424,7 +459,9 @@ describe("useWorkspaceState", () => {
 
       expect(result.current.selectedFolderId).toBe(to);
       expect(result.current.selectedNoteId).toBe("note-1");
-      expect(pushMock).toHaveBeenCalledWith(href, { scroll: false });
+      expect(pushState).toHaveBeenLastCalledWith(null, "", href);
+      expect(pushMock).not.toHaveBeenCalled();
+      pushState.mockRestore();
     });
 
     it("restores the Notes tab and then the Editor tab as history changes", () => {
@@ -448,14 +485,15 @@ describe("useWorkspaceState", () => {
       expect(pushMock).not.toHaveBeenCalled();
     });
 
-    it("handleSelectNote(null) pushes bare pathname to router", () => {
+    it("clears the note parameter when a note is deselected", () => {
       const { result } = renderHook(() => useWorkspaceState(true));
 
       act(() => {
         result.current.handleSelectNote(null);
       });
 
-      expect(pushMock).toHaveBeenCalledWith("/", { scroll: false });
+      expect(window.location.search).toBe("");
+      expect(window.location.pathname).toBe("/");
     });
 
     it("hydrates selectedNoteId from URL params when data is loaded", () => {

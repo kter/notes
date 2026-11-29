@@ -50,7 +50,7 @@ export const EditorStatusBar = memo(function EditorStatusBar({
   const { remote: remoteStatus, lastError, isSaving, retryCountdown } = syncStatus;
 
   const isStrictlyMismatch = !!savedHash && !!currentHash && savedHash !== currentHash;
-  const isLooselyMismatch = !savedHash && remoteStatus === "unsynced";
+  const isPending = remoteStatus === "unsynced";
 
   let statusIcon = null;
   let statusText = "";
@@ -70,7 +70,7 @@ export const EditorStatusBar = memo(function EditorStatusBar({
     }
     statusTooltip = t("sync.remoteSaveFailed");
     statusColorClass = "text-orange-500";
-  } else if (isStrictlyMismatch || isLooselyMismatch) {
+  } else if (isStrictlyMismatch || isPending) {
     statusIcon = <div className="h-2 w-2 rounded-full bg-orange-300" />;
     statusText = t("editor.unsaved");
     statusTooltip = isStrictlyMismatch

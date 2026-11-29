@@ -12,9 +12,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useTranslation } from "@/hooks/useTranslation";
-import { notesDB } from "@/lib/indexedDB";
+import { notesDB, type PendingChange } from "@/lib/indexedDB";
 import { logger } from "@/lib/logger";
-import { syncQueue } from "@/lib/syncQueue";
+import { noteMatchesUpdate, syncQueue } from "@/lib/syncQueue";
 import { classifyChangeFailure } from "@/lib/sync/changeOutcome";
 import { calculateHash } from "@/lib/utils";
 import {
@@ -36,6 +36,7 @@ import { forgetNoteLocally } from "./forgetNote";
 const NOOP_SNAPSHOT_SYNC: (snapshot: WorkspaceSnapshotResponse) => void = () => {};
 
 interface NoteSyncEngineParams {
+  notes: Note[];
   setNotes: React.Dispatch<React.SetStateAction<Note[]>>;
   selectedFolderId: string | null;
   selectedNoteId: string | null;
@@ -49,6 +50,7 @@ interface NoteSyncEngineResult {
   handleUpdateNote: (id: string, updates: NoteSyncUpdates, options?: { immediate?: boolean }) => void;
   handleDeleteNote: (id: string) => Promise<void>;
   triggerServerSync: (id: string) => Promise<void> | void;
+  onQueueSyncCompleted: (snapshot: WorkspaceSnapshotResponse) => void;
   savedHashes: Record<string, string>;
 }
 
@@ -64,6 +66,7 @@ type NoteSyncUpdates = {
  * setNotes でノートリストを更新し、onSnapshotSynced でスナップショット変更を親に通知する。
  */
 export function useNoteSyncEngine({
+  notes,
   setNotes,
   selectedFolderId,
   selectedNoteId,
@@ -71,25 +74,56 @@ export function useNoteSyncEngine({
   onSnapshotSynced,
 }: NoteSyncEngineParams): NoteSyncEngineResult {
   const { getApi } = useApi();
-  const { notifySessionExpired } = useAuth();
+  const { notifySessionExpired, sessionExpired } = useAuth();
   const { t } = useTranslation();
   const [localStatus, setLocalStatus] = useState<LocalSyncStatus>("saved");
   const [remoteStatus, setRemoteStatus] = useState<RemoteSyncStatus>("synced");
   const [lastError, setLastError] = useState<string | undefined>(undefined);
   const [savedHashes, setSavedHashes] = useState<Record<string, string>>({});
   const [retryCountdown, setRetryCountdown] = useState<number | undefined>(undefined);
-  const activeSavePromiseRef = useRef<Promise<void> | null>(null);
+  const notesRef = useRef(notes);
+  const sessionExpiredRef = useRef(sessionExpired);
+  useEffect(() => {
+    notesRef.current = notes;
+  }, [notes]);
+  useEffect(() => {
+    sessionExpiredRef.current = sessionExpired;
+  }, [sessionExpired]);
+  const activeSavesRef = useRef(new Map<string, Promise<void>>());
+  const debouncedNoteIdRef = useRef<string | null>(null);
+  const localSavesRef = useRef(new Map<string, Promise<void>>());
   const retryAttemptRef = useRef<number>(0);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const retryArgsRef = useRef<{ id: string; updates: NoteSyncUpdates; expectedVersion?: number } | null>(null);
-  const syncNoteToServerRef = useRef<((id: string, updates: NoteSyncUpdates, expectedVersion?: number) => Promise<void>) | null>(null);
+  const syncNoteToServerRef = useRef<((id: string, retryId?: string) => Promise<void>) | null>(null);
   const serverVersionByNoteIdRef = useRef<Record<string, number>>({});
   // ノート ID ごとに、デバウンス窓の間に発生した更新フィールドを統合して保持する。
   // タイトルと本文を相次いで編集した場合に、両方を 1 件の変更にまとめて送ることで
   // 同一 expected_version の競合 (409) によるフィールド消失を防ぐ。
   const pendingUpdatesByNoteIdRef = useRef<Record<string, NoteSyncUpdates>>({});
-  const handleSnapshotSynced = onSnapshotSynced ?? NOOP_SNAPSHOT_SYNC;
+  const handleSnapshotSynced = useCallback((snapshot: WorkspaceSnapshotResponse) => {
+    (onSnapshotSynced ?? NOOP_SNAPSHOT_SYNC)(syncQueue.withNoteDrafts(snapshot));
+  }, [onSnapshotSynced]);
+
+  const cancelRetry = useCallback(() => {
+    clearTimeout(retryTimeoutRef.current ?? undefined);
+    clearInterval(retryIntervalRef.current ?? undefined);
+    retryTimeoutRef.current = null;
+    retryIntervalRef.current = null;
+    retryAttemptRef.current = 0;
+    setRetryCountdown(undefined);
+  }, []);
+
+  const runLocalSave = useCallback(async (id: string, save: () => Promise<void>) => {
+    const previous = localSavesRef.current.get(id);
+    const current = previous ? previous.then(save, save) : save();
+    localSavesRef.current.set(id, current);
+    try {
+      await current;
+    } finally {
+      if (localSavesRef.current.get(id) === current) localSavesRef.current.delete(id);
+    }
+  }, []);
 
   /**
    * ノートの既知サーバーバージョンを返す。
@@ -98,7 +132,7 @@ export function useNoteSyncEngine({
   const getExpectedVersion = useCallback(
     (noteId: string, fallbackVersion?: number) => {
       const knownVersion = serverVersionByNoteIdRef.current[noteId];
-      if (knownVersion !== undefined) {
+      if (knownVersion !== undefined && (fallbackVersion === undefined || knownVersion >= fallbackVersion)) {
         return knownVersion;
       }
 
@@ -123,13 +157,17 @@ export function useNoteSyncEngine({
    * 論理削除されたノートは ref から除去する。
    */
   const syncServerVersionsFromSnapshot = useCallback(
-    (snapshot?: WorkspaceSnapshotResponse) => {
+    (snapshot?: WorkspaceSnapshotResponse, refreshedNoteId?: string) => {
       if (!snapshot) {
         return;
       }
 
       const nextVersions = { ...serverVersionByNoteIdRef.current };
       for (const note of snapshot.notes) {
+        if (note.id !== refreshedNoteId &&
+          (activeSavesRef.current.has(note.id) || pendingUpdatesByNoteIdRef.current[note.id])) {
+          continue;
+        }
         if (note.deleted_at) {
           delete nextVersions[note.id];
           continue;
@@ -141,162 +179,149 @@ export function useNoteSyncEngine({
     []
   );
 
-  /**
-   * ノートの変更をサーバーへ即時送信する。
-   * オフライン時は syncQueue に追加してリモート状態を failed にする。
-   * 409 競合時はスナップショットを再取得し、それ以外のエラーはリトライスケジュールを組む。
-   */
-  const syncNoteToServer = useCallback(
-    async (id: string, updates: NoteSyncUpdates, expectedVersion?: number) => {
-      // 送信時点で当該ノートの保留統合バッファを確定・クリアする。
-      // これ以降に到着する編集は、新しい expected_version を基にした次の同期へ蓄積される。
-      delete pendingUpdatesByNoteIdRef.current[id];
-      if (navigator.onLine) {
-        const task = async () => {
-          setRemoteStatus("syncing");
-          setLastError(undefined);
-          try {
-            const apiClient = await getApi();
-            const response = await apiClient.applyWorkspaceChanges({
-              ...getWorkspaceSyncRequestMetadata(),
-              changes: [
-                {
-                  entity: "note",
-                  operation: "update",
-                  entity_id: id,
-                  expected_version: expectedVersion,
-                  payload: updates,
-                },
-              ],
-            });
-            const serverNote = response.applied[0]?.note;
-            if (!serverNote) {
-              throw new Error("Workspace changes response did not include the updated note");
-            }
+  const scheduleRetry = useCallback((change: PendingChange) => {
+    clearTimeout(retryTimeoutRef.current ?? undefined);
+    clearInterval(retryIntervalRef.current ?? undefined);
+    const attempt = retryAttemptRef.current;
+    if (attempt >= SYNC_RETRY_CONFIG.maxRetryAttempts) {
+      setLastError(t("sync.retryExhausted"));
+      return;
+    }
+    const delayMs = Math.min(
+      SYNC_RETRY_CONFIG.retryBaseDelayMs * 2 ** attempt,
+      SYNC_RETRY_CONFIG.retryMaxDelayMs
+    );
+    setRetryCountdown(Math.round(delayMs / 1000));
 
-            setNotes((prev) =>
-              prev.map((note) =>
-                note.id === id ? withSnippet(serverNote) : note
-              )
-            );
+    retryIntervalRef.current = setInterval(() => {
+      setRetryCountdown((seconds) => Math.max(0, (seconds ?? 0) - 1));
+    }, 1000);
+    retryTimeoutRef.current = setTimeout(() => {
+      clearInterval(retryIntervalRef.current ?? undefined);
+      retryIntervalRef.current = null;
+      retryTimeoutRef.current = null;
+      setRetryCountdown(undefined);
+      retryAttemptRef.current += 1;
+      void syncNoteToServerRef.current?.(change.entityId, change.id);
+    }, delayMs);
+  }, [t]);
 
-            await persistWorkspaceSnapshotIncremental(response.snapshot, response.applied);
-            syncServerVersionsFromSnapshot(response.snapshot);
-            handleSnapshotSynced(response.snapshot);
+  const syncNoteToServer = useCallback(async function syncNoteToServer(id: string, retryId?: string) {
+    const active = activeSavesRef.current.get(id);
+    if (active) return active;
+    if (!pendingUpdatesByNoteIdRef.current[id] && retryId === undefined) return;
 
-            setServerVersion(serverNote.id, serverNote.version);
-            const hash = await calculateHash(serverNote.content);
-            setSavedHashes((prev) => ({ ...prev, [id]: hash }));
+    let queueSaveFailed = false;
+    const save = syncQueue.withNoteSave(id, async () => {
+      let retry: PendingChange | undefined;
+      do {
+        await localSavesRef.current.get(id);
+        const cachedNote = await notesDB.getNote(id);
+        const updates = pendingUpdatesByNoteIdRef.current[id];
+        const drainedVersion = syncQueue.takeDraftVersion(id);
+        if (drainedVersion !== undefined) setServerVersion(id, drainedVersion);
+        const change = updates
+          ? await syncQueue.addChange("update", "note", id, updates, {
+              expectedVersion: drainedVersion ?? getExpectedVersion(id, cachedNote?.version),
+            })
+          : (await syncQueue.getPendingChanges()).find((queued) => queued.id === retryId);
+        if (pendingUpdatesByNoteIdRef.current[id] === updates) delete pendingUpdatesByNoteIdRef.current[id];
+        retryId = undefined;
+        if (!change) return;
 
-            retryAttemptRef.current = 0;
-            retryArgsRef.current = null;
-            setRetryCountdown(undefined);
-            setRemoteStatus("synced");
-            setLocalStatus("saved");
-          } catch (error) {
-            const failure = classifyChangeFailure(error);
-            if (failure.kind === "conflict") {
-              const apiClient = await getApi();
-              const snapshot = await refreshWorkspaceSnapshot(apiClient, {
-                onSnapshotSynced: handleSnapshotSynced,
-              });
-              syncServerVersionsFromSnapshot(snapshot);
-              setRemoteStatus("failed");
-              setLastError(t("sync.conflictReloaded"));
-              return;
-            }
-            // 401: セッション失効。リトライでは回復しないため即時中断しバナーを表示する。
-            if (failure.kind === "sessionExpired") {
-              logger.warn("Session expired during note sync", error);
-              await syncQueue.addChange("update", "note", id, updates, {
-                expectedVersion,
-              });
-              clearTimeout(retryTimeoutRef.current ?? undefined);
-              clearInterval(retryIntervalRef.current ?? undefined);
-              retryTimeoutRef.current = null;
-              retryIntervalRef.current = null;
-              retryAttemptRef.current = 0;
-              retryArgsRef.current = null;
-              setRetryCountdown(undefined);
-              setRemoteStatus("failed");
-              setLastError(t("sync.sessionExpired"));
-              notifySessionExpired();
-              return;
-            }
-            logger.error("Failed to sync note to server", error);
-            await syncQueue.addChange("update", "note", id, updates, {
-              expectedVersion,
-            });
-            setRemoteStatus("failed");
-            setLastError(t("sync.serverSyncFailed"));
-
-            const attempt = retryAttemptRef.current;
-            // 指数バックオフで次のリトライ遅延を計算し、最大値でクランプする。
-            // maxRetryAttempts 回を超えた場合はリトライを打ち切り failed で終端する。
-            if (attempt >= SYNC_RETRY_CONFIG.maxRetryAttempts) {
-              setLastError(t("sync.retryExhausted"));
-              return;
-            }
-            const delayMs = Math.min(
-              SYNC_RETRY_CONFIG.retryBaseDelayMs * Math.pow(2, attempt),
-              SYNC_RETRY_CONFIG.retryMaxDelayMs
-            );
-            const delaySec = Math.round(delayMs / 1000);
-            retryArgsRef.current = { id, updates, expectedVersion };
-            setRetryCountdown(delaySec);
-
-            retryIntervalRef.current = setInterval(() => {
-              setRetryCountdown((prev) => {
-                if (prev === undefined || prev <= 1) {
-                  clearInterval(retryIntervalRef.current!);
-                  retryIntervalRef.current = null;
-                  return 0;
-                }
-                return prev - 1;
-              });
-            }, 1000);
-
-            retryTimeoutRef.current = setTimeout(() => {
-              retryTimeoutRef.current = null;
-              clearInterval(retryIntervalRef.current!);
-              retryIntervalRef.current = null;
-              setRetryCountdown(undefined);
-              const args = retryArgsRef.current;
-              retryArgsRef.current = null;
-              if (args && syncNoteToServerRef.current) {
-                retryAttemptRef.current += 1;
-                void syncNoteToServerRef.current(args.id, args.updates, args.expectedVersion);
-              }
-            }, delayMs);
-          } finally {
-            if (activeSavePromiseRef.current === currentPromise) {
-              activeSavePromiseRef.current = null;
-            }
+        // Keep edits in one durable queue entry when this note is offline or
+        // its previous attempt needs to wait for the normal retry.
+        if (retry || sessionExpiredRef.current || !navigator.onLine || change.type !== "update") {
+          if (retry) retry = change;
+          setRemoteStatus("failed");
+          if (sessionExpiredRef.current) {
+            setLastError(t("sync.sessionExpired"));
+          } else if (!navigator.onLine) {
+            setLastError(t("sync.offlineSyncUnavailable"));
           }
-        };
+          continue;
+        }
 
-        const currentPromise = task();
-        activeSavePromiseRef.current = currentPromise;
-        await currentPromise;
-        return;
-      }
+        setRemoteStatus("syncing");
+        setLastError(undefined);
+        try {
+          const apiClient = await getApi();
+          const response = await syncQueue.submitNoteChange(apiClient, change);
+          const serverNote = response.applied[0]?.note;
+          if (!serverNote) throw new Error("Workspace changes response did not include the updated note");
 
-      await syncQueue.addChange("update", "note", id, updates, {
-        expectedVersion,
-      });
+          setServerVersion(id, serverNote.version);
+          await runLocalSave(id, async () => {
+            await syncQueue.acknowledgeNoteUpdate(change.id, serverNote);
+            const next = pendingUpdatesByNoteIdRef.current[id];
+            if (next && noteMatchesUpdate(serverNote, next)) delete pendingUpdatesByNoteIdRef.current[id];
+            if (!pendingUpdatesByNoteIdRef.current[id]) {
+              await persistWorkspaceSnapshotIncremental(response.snapshot, response.applied, new Set([change.id]));
+            }
+            await notesDB.removePendingChange(change.id);
+          });
+          if (!pendingUpdatesByNoteIdRef.current[id]) {
+            syncQueue.setNoteDraft(id);
+            setNotes((prev) => prev.map((note) =>
+              note.id === id && !pendingUpdatesByNoteIdRef.current[id] ? withSnippet(serverNote) : note
+            ));
+            handleSnapshotSynced(response.snapshot);
+          }
+          const hash = await calculateHash(serverNote.content);
+          setSavedHashes((prev) => ({ ...prev, [id]: hash }));
+
+          cancelRetry();
+          setRemoteStatus(pendingUpdatesByNoteIdRef.current[id] ? "unsynced" : "synced");
+          setLocalStatus("saved");
+        } catch (error) {
+          const failure = classifyChangeFailure(error);
+          setRemoteStatus("failed");
+          if (failure.kind === "conflict") {
+            await notesDB.removePendingChange(change.id);
+            if (!pendingUpdatesByNoteIdRef.current[id]) syncQueue.setNoteDraft(id);
+            const snapshot = await refreshWorkspaceSnapshot(await getApi(), {
+              onSnapshotSynced: handleSnapshotSynced,
+              isNoteDirty: (noteId) => syncQueue.hasNoteDraft(noteId),
+            });
+            syncServerVersionsFromSnapshot(snapshot, id);
+            const refreshed = snapshot?.notes.find((note) => note.id === id && !note.deleted_at);
+            if (refreshed) await syncQueue.acknowledgeNoteUpdate(change.id, refreshed);
+            setLastError(t("sync.conflictReloaded"));
+          } else if (failure.kind === "sessionExpired") {
+            sessionExpiredRef.current = true;
+            cancelRetry();
+            setLastError(t("sync.sessionExpired"));
+            notifySessionExpired();
+          } else {
+            logger.error("Failed to sync note to server", error);
+            setLastError(t("sync.serverSyncFailed"));
+            retry = change;
+          }
+        }
+      } while (pendingUpdatesByNoteIdRef.current[id]);
+
+      if (retry && navigator.onLine) scheduleRetry(retry);
+    }).catch((error) => {
+      queueSaveFailed = true;
+      logger.error("Failed to save the note sync queue", error);
+      setLocalStatus("failed");
       setRemoteStatus("failed");
-      setLastError(t("sync.offlineSyncUnavailable"));
-    },
-    [
-      getApi,
-      handleSnapshotSynced,
-      notifySessionExpired,
-      setNotes,
-      setServerVersion,
-      syncServerVersionsFromSnapshot,
-      t,
-    ]
-  );
+      setLastError(t("sync.localSaveFailed"));
+    }).finally(() => {
+      activeSavesRef.current.delete(id);
+      if (!pendingUpdatesByNoteIdRef.current[id]) {
+        syncQueue.setNoteDraft(id);
+      } else if (!queueSaveFailed) {
+        // An edit can arrive after the save loop exits while callers still see the old promise.
+        void syncNoteToServer(id);
+      }
+    });
+    activeSavesRef.current.set(id, save);
+    return save;
+  }, [
+    cancelRetry, getApi, getExpectedVersion, handleSnapshotSynced, notifySessionExpired,
+    runLocalSave, scheduleRetry, setNotes, setServerVersion, syncServerVersionsFromSnapshot, t,
+  ]);
 
   useEffect(() => {
     syncNoteToServerRef.current = syncNoteToServer;
@@ -306,7 +331,10 @@ export function useNoteSyncEngine({
     debounced: debouncedServerSync,
     flush: flushServerSync,
     cancel: cancelServerSync,
-  } = useDebouncedAsync(syncNoteToServer, 5000);
+  } = useDebouncedAsync((id: string) => {
+    debouncedNoteIdRef.current = null;
+    return syncNoteToServer(id);
+  }, 5000);
 
   /**
    * 新規ノートを作成し、ローカル（IndexedDB）とサーバーに保存する。
@@ -436,111 +464,67 @@ export function useNoteSyncEngine({
    * options.immediate が true の場合はデバウンスをキャンセルして即送信する。
    */
   const handleUpdateNote = useCallback(
-    async (id: string, updates: NoteSyncUpdates, options?: { immediate?: boolean }) => {
-      clearTimeout(retryTimeoutRef.current ?? undefined);
-      clearInterval(retryIntervalRef.current ?? undefined);
-      retryTimeoutRef.current = null;
-      retryIntervalRef.current = null;
-      retryAttemptRef.current = 0;
-      retryArgsRef.current = null;
-      setRetryCountdown(undefined);
+    (id: string, updates: NoteSyncUpdates, options?: { immediate?: boolean }) => {
+      cancelRetry();
 
-      const isContentOnly =
-        updates.content !== undefined &&
-        updates.title === undefined &&
-        updates.folder_id === undefined;
+      const mergedUpdates = { ...pendingUpdatesByNoteIdRef.current[id], ...updates };
+      pendingUpdatesByNoteIdRef.current[id] = mergedUpdates;
+      syncQueue.setNoteDraft(id, mergedUpdates);
+      if (updates.content !== undefined) noteBodyStore.set(id, updates.content);
+      setRemoteStatus("unsynced");
+      const noteForLocalSave = notesRef.current.find((note) => note.id === id);
+      getExpectedVersion(id, noteForLocalSave?.version);
 
-      let noteForLocalSave: Note | undefined;
+      const { content, ...metadata } = updates;
+      const isContentOnly = content !== undefined && Object.keys(metadata).length === 0;
+      const now = new Date().toISOString();
+      const snippet = content === undefined ? {} : { snippet: content.slice(0, 80) };
+      setNotes((prev) => prev.map((note) =>
+        note.id === id ? { ...note, ...metadata, ...snippet, updated_at: now, deleted_at: null } : note
+      ));
 
-      if (isContentOnly) {
-        noteBodyStore.set(id, updates.content!);
-        const now = new Date().toISOString();
-        const snippet = updates.content!.slice(0, 80);
-        setNotes((prev) => {
-          noteForLocalSave = prev.find((note) => note.id === id);
-          return prev.map((note) =>
-            note.id === id
-              ? { ...note, snippet, version: note.version + 1, updated_at: now, deleted_at: null }
-              : note
-          );
-        });
+      return runLocalSave(id, async () => {
+        if (!noteForLocalSave) return;
         try {
-          if (noteForLocalSave) {
-            await notesDB.saveNoteBody(id, updates.content!);
-            setLocalStatus("saved");
-          }
-        } catch (error) {
-          logger.error("Failed to save locally", error);
-          setLocalStatus("failed");
-          setLastError(t("sync.localSaveFailed"));
-        }
-      } else {
-        if (updates.content !== undefined) {
-          noteBodyStore.set(id, updates.content);
-        }
-        // Keep content out of notes[] — only metadata and snippet live there.
-        const { content: bodyOnly, ...metadataUpdates } = updates;
-        const now = new Date().toISOString();
-        setNotes((prev) => {
-          noteForLocalSave = prev.find((note) => note.id === id);
-          return prev.map((note) =>
-            note.id === id
-              ? {
-                  ...note,
-                  ...metadataUpdates,
-                  ...(bodyOnly !== undefined ? { snippet: bodyOnly.slice(0, 80) } : {}),
-                  version: note.version + 1,
-                  updated_at: now,
-                  deleted_at: null,
-                }
-              : note
-          );
-        });
-        try {
-          if (noteForLocalSave) {
-            // 本文の優先順位は noteBodyStore が持つ。ストアに無いノート
-            // (今セッションで開いていない) では undefined が返り、IndexedDB に
-            // 残っている本文をそのまま使う。ここで "" を書くと本文が消える。
-            const latestBody =
-              bodyOnly ?? noteBodyStore.bodyForPersist(id) ?? noteForLocalSave.content ?? "";
-            const updatedNote = {
-              ...noteForLocalSave,
-              ...metadataUpdates,
-              content: latestBody,
-              ...(bodyOnly !== undefined ? { snippet: bodyOnly.slice(0, 80) } : {}),
-              version: noteForLocalSave.version + 1,
+          // An existing queued save may be in flight in another tab.
+          await syncQueue.addChange("update", "note", id, mergedUpdates, { onlyIfUpdateQueued: true });
+          if (isContentOnly) {
+            await notesDB.saveNoteBody(id, content);
+          } else {
+            const localNote = await notesDB.getNote(id) ?? noteForLocalSave;
+            // On unopened notes, preserve the body from IndexedDB during a metadata-only edit.
+            await notesDB.saveNote({
+              ...localNote,
+              ...metadata,
+              ...snippet,
+              content: content ?? noteBodyStore.bodyForPersist(id) ?? localNote.content,
               updated_at: now,
               deleted_at: null,
-            };
-            await notesDB.saveNote(updatedNote);
-            setLocalStatus("saved");
+            });
           }
+          setLocalStatus("saved");
         } catch (error) {
           logger.error("Failed to save locally", error);
           setLocalStatus("failed");
           setLastError(t("sync.localSaveFailed"));
         }
-      }
+      }).then(() => {
+        if (pendingUpdatesByNoteIdRef.current[id] !== mergedUpdates) return;
+        if (debouncedNoteIdRef.current && debouncedNoteIdRef.current !== id) {
+          void flushServerSync();
+        }
 
-      // デバウンス窓内の更新フィールドを統合する。
-      // 例: 先にタイトル {title}、続いて本文 {content} が来た場合、{title, content} に
-      // まとめて 1 件の変更として送信し、同一 expected_version での競合を回避する。
-      const mergedUpdates: NoteSyncUpdates = {
-        ...pendingUpdatesByNoteIdRef.current[id],
-        ...updates,
-      };
-      pendingUpdatesByNoteIdRef.current[id] = mergedUpdates;
-
-      const expectedVersion = getExpectedVersion(id, noteForLocalSave?.version);
-      setRemoteStatus("unsynced");
-      if (options?.immediate) {
-        cancelServerSync();
-        void syncNoteToServer(id, mergedUpdates, expectedVersion);
-      } else {
-        debouncedServerSync(id, mergedUpdates, expectedVersion);
-      }
+        if (options?.immediate) {
+          cancelServerSync();
+          debouncedNoteIdRef.current = null;
+          void syncNoteToServer(id);
+        } else {
+          debouncedNoteIdRef.current = id;
+          debouncedServerSync(id);
+        }
+      });
     },
-    [cancelServerSync, debouncedServerSync, getExpectedVersion, setNotes, syncNoteToServer, t]
+    [cancelRetry, cancelServerSync, debouncedServerSync, flushServerSync, getExpectedVersion, runLocalSave, setNotes, syncNoteToServer, t]
   );
 
   /**
@@ -550,9 +534,14 @@ export function useNoteSyncEngine({
   const handleDeleteNote = useCallback(
     async (id: string) => {
       try {
-        cancelServerSync();
-        // 削除されるノートの保留統合バッファを破棄し、不要な更新送信を防ぐ。
+        if (debouncedNoteIdRef.current === id) {
+          cancelServerSync();
+          debouncedNoteIdRef.current = null;
+        }
         delete pendingUpdatesByNoteIdRef.current[id];
+        syncQueue.setNoteDraft(id);
+        await localSavesRef.current.get(id);
+        await activeSavesRef.current.get(id);
         const noteToDelete = await notesDB.getNote(id);
         const expectedVersion = getExpectedVersion(id, noteToDelete?.version);
 
@@ -650,28 +639,24 @@ export function useNoteSyncEngine({
    */
   const triggerServerSync = useCallback(
     async (id: string) => {
-      void id;
-      const flushPromise = flushServerSync();
-      if (flushPromise) {
-        await flushPromise;
-      }
-      if (activeSavePromiseRef.current) {
-        await activeSavePromiseRef.current;
-      }
+      await localSavesRef.current.get(id);
+      await (debouncedNoteIdRef.current === id ? flushServerSync() : syncNoteToServer(id));
     },
-    [flushServerSync]
+    [flushServerSync, syncNoteToServer]
   );
+
+  const onQueueSyncCompleted = useCallback((snapshot: WorkspaceSnapshotResponse) => {
+    syncServerVersionsFromSnapshot(snapshot);
+    if (activeSavesRef.current.size || Object.keys(pendingUpdatesByNoteIdRef.current).length) return;
+    cancelRetry();
+    setRemoteStatus("synced");
+    setLastError(undefined);
+  }, [cancelRetry, syncServerVersionsFromSnapshot]);
 
   // Cancel retry on note switch
   useEffect(() => {
-    clearTimeout(retryTimeoutRef.current ?? undefined);
-    clearInterval(retryIntervalRef.current ?? undefined);
-    retryTimeoutRef.current = null;
-    retryIntervalRef.current = null;
-    retryAttemptRef.current = 0;
-    retryArgsRef.current = null;
-    setRetryCountdown(undefined);
-  }, [selectedNoteId]);
+    cancelRetry();
+  }, [cancelRetry, selectedNoteId]);
 
   // Cancel retry on unmount
   useEffect(() => {
@@ -694,5 +679,6 @@ export function useNoteSyncEngine({
     handleUpdateNote,
     handleDeleteNote,
     triggerServerSync,
+    onQueueSyncCompleted,
   };
 }

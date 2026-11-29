@@ -289,6 +289,7 @@ export const en = {
 
   // Sync status
   sync: {
+    workspaceLoadFailed: "Could not load the workspace.",
     online: "Online",
     offline: "Offline",
     syncing: "Syncing...",
@@ -645,6 +646,7 @@ export type TranslationKeys = {
     viewChat: string;
   };
   sync: {
+    workspaceLoadFailed: string;
     online: string;
     offline: string;
     syncing: string;

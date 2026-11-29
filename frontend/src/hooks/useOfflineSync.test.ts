@@ -13,34 +13,31 @@ vi.mock('@/lib/syncQueue', () => ({
 }))
 
 // Mock useApi
+const getApi = vi.fn()
 vi.mock('./useApi', () => ({
   useApi: () => ({
-    getApi: vi.fn(),
+    getApi,
   }),
 }))
 
 // Mock auth-context
 const notifySessionExpiredMock = vi.fn()
+let sessionExpired = false
 vi.mock('@/lib/auth-context', () => ({
   useAuth: () => ({
-    sessionExpired: false,
+    sessionExpired,
     notifySessionExpired: notifySessionExpiredMock,
   }),
 }))
 
-vi.mock('@/hooks/useTranslation', () => ({
-  useTranslation: () => ({
-    t: (key: string) => {
-      if (key === 'sync.conflictReloaded') return 'Conflict reloaded'
-      if (key === 'sync.serverSyncFailed') return 'Server sync failed'
-      return key
-    },
-  }),
-}))
+const t = (key: string) => key === 'sync.conflictReloaded' ? 'Conflict reloaded' : key
+vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t }) }))
 
 describe('useOfflineSync', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    sessionExpired = false
+    vi.mocked(syncQueue.getPendingCount).mockResolvedValue(0)
     // Mock navigator.onLine setter
     Object.defineProperty(window.navigator, 'onLine', {
       writable: true,
@@ -51,6 +48,32 @@ describe('useOfflineSync', () => {
   it('initializes as online', () => {
     const { result } = renderHook(() => useOfflineSync())
     expect(result.current.isOnline).toBe(true)
+  })
+
+  it.each([false, true])('drains pending changes online (after sign-in: %s)', async (signInAgain) => {
+    sessionExpired = signInAgain
+    vi.mocked(syncQueue.getPendingCount).mockResolvedValue(1)
+    let finishSync!: () => void
+    vi.mocked(syncQueue.processQueue).mockImplementationOnce(() => new Promise((resolve) => {
+      finishSync = () => resolve({ success: true, syncedCount: 1, failedCount: 0, errors: [] })
+    }))
+    const { result, rerender } = renderHook(() => useOfflineSync())
+
+    if (signInAgain) {
+      await waitFor(() => expect(result.current.pendingChangesCount).toBe(1))
+      expect(syncQueue.processQueue).not.toHaveBeenCalled()
+      sessionExpired = false
+      rerender()
+    }
+
+    await waitFor(() => expect(syncQueue.processQueue).toHaveBeenCalledTimes(1))
+    expect(result.current.syncStatus).toBe('syncing')
+    expect(result.current.pendingChangesCount).toBe(1)
+
+    vi.mocked(syncQueue.getPendingCount).mockResolvedValue(0)
+    await act(async () => finishSync())
+    expect(result.current.pendingChangesCount).toBe(0)
+    expect(result.current.syncStatus).toBe('idle')
   })
 
   it('updates state when going offline', () => {

@@ -27,6 +27,7 @@ import {
   getActiveNotes,
   getWorkspaceCursor,
   isDeletedEntity,
+  preservePendingWorkspaceChanges,
   persistWorkspaceSnapshot,
   withSnippet,
 } from "@/lib/workspaceSync";
@@ -38,14 +39,25 @@ export function useWorkspaceSnapshotState(isAuthenticated: boolean) {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(true);
+  const [hasLoadError, setHasLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   const { isLoading: authLoading } = useAuth();
   const { getApi } = useApi();
   const hasFetchedRef = useRef(false);
 
+  const retryLoad = useCallback(() => {
+    setHasLoadError(false);
+    setIsLoading(true);
+    setIsRefreshing(true);
+    setLoadAttempt((attempt) => attempt + 1);
+  }, []);
+
   const applySnapshot = useCallback((snapshot: WorkspaceSnapshotResponse) => {
     setFolders(getActiveFolders(snapshot));
     setNotes(getActiveNotes(snapshot));
+    setHasLoadError(false);
   }, []);
 
   useEffect(() => {
@@ -55,6 +67,7 @@ export function useWorkspaceSnapshotState(isAuthenticated: boolean) {
       if (!isAuthenticated) {
         if (isActive) {
           setIsLoading(false);
+          setIsRefreshing(false);
         }
         return;
       }
@@ -64,18 +77,17 @@ export function useWorkspaceSnapshotState(isAuthenticated: boolean) {
       }
       hasFetchedRef.current = true;
 
+      let hasLocalCache = false;
       try {
         const [localFolders, localNotesRaw] = await Promise.all([
           notesDB.getAllFolders(),
           notesDB.getAllNotes(),
         ]);
+        if (!isActive) return;
         const localNotes = localNotesRaw.map(withSnippet);
+        hasLocalCache = localFolders.length > 0 || localNotes.length > 0;
 
-        if (localFolders.length > 0 || localNotes.length > 0) {
-          if (!isActive) {
-            return;
-          }
-
+        if (hasLocalCache) {
           setFolders(localFolders);
           setNotes(localNotes);
           setIsLoading(false);
@@ -83,16 +95,20 @@ export function useWorkspaceSnapshotState(isAuthenticated: boolean) {
 
         // 取得方針の判断は snapshotStrategy が持つ。ここは結果に従うだけ。
         const strategy = chooseSnapshotStrategy({
-          hasLocalCache: localFolders.length > 0 || localNotes.length > 0,
+          hasLocalCache,
           cursor: getWorkspaceCursor(),
           isOnline: navigator.onLine,
         });
 
-        if (strategy.kind !== "localOnly") {
+        if (strategy.kind === "localOnly") {
+          if (isActive && !hasLocalCache) setHasLoadError(true);
+        } else {
           const apiClient = await getApi();
-          const snapshot = await apiClient.getWorkspaceSnapshot(
+          const serverSnapshot = await apiClient.getWorkspaceSnapshot(
             strategy.kind === "delta" ? strategy.cursor : undefined
           );
+          const pending = await notesDB.getPendingChanges();
+          const snapshot = await preservePendingWorkspaceChanges(serverSnapshot, pending);
           if (!isActive) {
             return;
           }
@@ -116,10 +132,12 @@ export function useWorkspaceSnapshotState(isAuthenticated: boolean) {
       } catch (error) {
         if (isActive) {
           logger.error("Failed to load workspace data", error);
+          if (!hasLocalCache) setHasLoadError(true);
         }
       } finally {
         if (isActive) {
           setIsLoading(false);
+          setIsRefreshing(false);
         }
       }
     }
@@ -132,7 +150,7 @@ export function useWorkspaceSnapshotState(isAuthenticated: boolean) {
       isActive = false;
       hasFetchedRef.current = false;
     };
-  }, [authLoading, getApi, isAuthenticated]);
+  }, [authLoading, getApi, isAuthenticated, loadAttempt]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -140,5 +158,5 @@ export function useWorkspaceSnapshotState(isAuthenticated: boolean) {
     }
   }, [isAuthenticated]);
 
-  return { folders, setFolders, notes, setNotes, isLoading, applySnapshot };
+  return { folders, setFolders, notes, setNotes, isLoading, isRefreshing, hasLoadError, retryLoad, applySnapshot };
 }

@@ -20,6 +20,7 @@ vi.mock("@/lib/indexedDB", () => ({
   notesDB: {
     getAllFolders: vi.fn(),
     getAllNotes: vi.fn(),
+    getPendingChanges: vi.fn().mockResolvedValue([]),
     saveFolders: vi.fn(),
     saveNotes: vi.fn(),
   },

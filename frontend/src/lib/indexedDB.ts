@@ -10,7 +10,7 @@
  * 呼び出し関係: syncQueue、workspaceSync、useNoteSyncEngine から使用される。
  */
 
-import type { Note, Folder } from "@/types";
+import type { Note, Folder, WorkspaceChangeRequest } from "@/types";
 import { logger } from "@/lib/logger";
 
 const DB_NAME = "notes-app-db";
@@ -31,6 +31,9 @@ export interface PendingChange {
   data?: Partial<Note> | Partial<Folder>;
   expectedVersion?: number;
   timestamp: number;
+  sent?: boolean;
+  /** Immutable request whose response may have been lost before a newer edit was queued. */
+  unconfirmed?: WorkspaceChangeRequest;
 }
 
 /**
@@ -124,16 +127,35 @@ class NotesDB {
   }
 
   /** 複数ノートを単一トランザクションで一括保存する。 */
-  async saveNotes(notes: Note[]): Promise<void> {
+  async saveNotes(notes: Note[], settledUpdateIds?: ReadonlySet<string>): Promise<void> {
     const db = await this.getDB();
     return new Promise((resolve, reject) => {
-      const transaction = db.transaction(NOTES_STORE, "readwrite");
+      const stores = settledUpdateIds ? [NOTES_STORE, SYNC_QUEUE_STORE] : NOTES_STORE;
+      const transaction = db.transaction(stores, "readwrite");
       const store = transaction.objectStore(NOTES_STORE);
 
       transaction.onerror = () => reject(transaction.error);
       transaction.oncomplete = () => resolve();
 
-      notes.forEach((note) => store.put(note));
+      if (!settledUpdateIds) {
+        notes.forEach((note) => store.put(note));
+        return;
+      }
+
+      // A tab may have queued another edit since the network snapshot was read.
+      const request = transaction.objectStore(SYNC_QUEUE_STORE).getAll();
+      request.onsuccess = () => {
+        const pending = new Map(
+          (request.result as PendingChange[])
+            .filter((change) => change.entityType === "note" && change.type === "update" && !settledUpdateIds.has(change.id))
+            .map((change) => [change.entityId, change.data]),
+        );
+        for (const note of notes) {
+          const update = pending.get(note.id);
+          const updated = { ...note, ...update };
+          store.put(update ? { ...updated, snippet: updated.content.slice(0, 80) } : note);
+        }
+      };
     });
   }
 
@@ -262,16 +284,24 @@ class NotesDB {
   // Sync Queue Operations
   // =====================
 
-  /** 未同期変更をキューに追加する。同一 ID のレコードがあれば上書きする。 */
-  async addPendingChange(change: PendingChange): Promise<void> {
+  /** Replace an entity's queued change in one transaction, including across tabs. */
+  async mergePendingChange(
+    merge: (changes: PendingChange[]) => { remove: string[]; change?: PendingChange },
+  ): Promise<PendingChange | undefined> {
     const db = await this.getDB();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction(SYNC_QUEUE_STORE, "readwrite");
       const store = transaction.objectStore(SYNC_QUEUE_STORE);
-      const request = store.put(change);
-
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => resolve();
+      const request = store.index("timestamp").getAll();
+      let change: PendingChange | undefined;
+      transaction.oncomplete = () => resolve(change);
+      transaction.onabort = () => reject(transaction.error);
+      request.onsuccess = () => {
+        const merged = merge(request.result);
+        change = merged.change;
+        for (const id of merged.remove) store.delete(id);
+        if (change) store.put(change);
+      };
     });
   }
 

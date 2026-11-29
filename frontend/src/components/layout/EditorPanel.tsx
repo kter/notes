@@ -15,13 +15,12 @@ import { Separator } from "@/components/ui/separator";
 import type { Note, Folder, TokenUsageRead, EditProposal, EditorSelection } from "@/types";
 import { DiffView } from "@/components/ai/DiffView";
 import { useApi, useTranslation } from "@/hooks";
-import { useEffect, useState, useRef, useCallback, useMemo, useDeferredValue, startTransition, type KeyboardEvent } from "react";
+import { useEffect, useState, useRef, useCallback, startTransition, type KeyboardEvent } from "react";
 import { MarkdownEditor, type MarkdownEditorHandle } from "@/components/editor/MarkdownEditor";
+import { ChangeSet, type ChangeDesc } from "@codemirror/state";
 import ReactMarkdown from "react-markdown";
-import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { remarkMetadata } from "@/lib/remark-frontmatter";
-import { toggleMarkdownCheckbox } from "@/lib/markdownCheckboxToggle";
+import { hasLeadingYamlFrontmatter, remarkMetadata } from "@/lib/remark-frontmatter";
 import type { SyncStatus } from "@/lib/sync";
 import { calculateHash, cn } from "@/lib/utils";
 import { createPortal, flushSync } from "react-dom";
@@ -111,8 +110,7 @@ export function EditorPanel({
   );
   const [title, setTitle] = useState(note?.title ?? "");
   const [content, setContent] = useState(initialBody);
-  const [committedContent, setCommittedContent] = useState(initialBody);
-  const deferredContent = useDeferredValue(committedContent);
+  const [previewContent, setPreviewContent] = useState(initialBody);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isDesktopViewport, setIsDesktopViewport] = useState(
@@ -124,7 +122,11 @@ export function EditorPanel({
   const fullscreenContainerRef = useRef<HTMLDivElement>(null);
 
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const pendingImageUploadsRef = useRef(new Set<{ position: number; sequence: number }>());
+  const nextImageUploadSequenceRef = useRef(0);
+  const [pendingImageCount, setPendingImageCount] = useState(0);
   const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+  const imageUploadErrorTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [printSnapshot, setPrintSnapshot] = useState<{ title: string; content: string } | null>(null);
   const editorRef = useRef<MarkdownEditorHandle>(null);
   const editorContainerRef = useRef<HTMLDivElement>(null);
@@ -451,42 +453,35 @@ export function EditorPanel({
   };
 
   // Called by CM6's updateListener on every doc change (after compositionEnd for IME input).
-  const handleEditorChange = useCallback((value: string) => {
+  const handleEditorChange = useCallback((value: string, changes?: ChangeDesc) => {
+    if (changes) {
+      for (const upload of pendingImageUploadsRef.current) {
+        upload.position = changes.mapPos(upload.position, -1);
+      }
+    }
     currentContentRef.current = value;
     onContentChange?.(value);
     setContent(value);
-    setCommittedContent(value);
-    startTransition(() => {});
+    startTransition(() => setPreviewContent(value));
   }, [onContentChange]);
 
-  // Called for programmatic content changes (checkbox, image paste).
-  // CM6's setValue triggers handleEditorChange automatically via updateListener.
-  const setEditorContent = useCallback((value: string) => {
-    editorRef.current?.setValue(value);
-  }, []);
+  const handleToggleCheckbox = useCallback((source: string, offset: number, checked: boolean) => {
+    // A deferred preview may still show offsets from an older edit.
+    if (source !== currentContentRef.current) return;
+    const marker = source.slice(offset - 1, offset + 2);
+    if (!/^\[[\t xX]\]$/.test(marker)) return;
 
-  const markdownComponents = useMemo((): Components => ({
-    input(props) {
-      const { disabled: _disabled, checked, ...rest } = props as React.InputHTMLAttributes<HTMLInputElement>;
-      if (rest.type !== "checkbox") return <input {...rest} />;
-      return (
-        <input
-          {...rest}
-          type="checkbox"
-          defaultChecked={!!checked}
-          onChange={(e) => {
-            const lineSource = (e.target as HTMLElement).closest("[data-source-line]");
-            if (!lineSource) return;
-            const lineNumber = parseInt(lineSource.getAttribute("data-source-line") ?? "0", 10);
-            if (!lineNumber) return;
-            const newContent = toggleMarkdownCheckbox(currentContentRef.current, lineNumber);
-            if (newContent !== currentContentRef.current) setEditorContent(newContent);
-          }}
-          style={{ cursor: "pointer" }}
-        />
-      );
-    },
-  }), [setEditorContent]);
+    const insert = checked ? "x" : " ";
+    if (editorRef.current) {
+      // CodeMirror uses a single position for a line break, including CRLF.
+      const editorOffset = source.slice(0, offset).replace(/\r\n?/g, "\n").length;
+      editorRef.current.replaceRange(editorOffset, editorOffset + 1, insert);
+    } else {
+      handleEditorChange(source.slice(0, offset) + insert + source.slice(offset + 1));
+    }
+    // Render the new checkbox state before another preview interaction.
+    setPreviewContent(currentContentRef.current);
+  }, [handleEditorChange]);
 
   // 未保存の編集を確定する。dirty 判定はこの 1 箇所だけが持つ。
   // 以前は EditorToolbar が親の 4 つの ref を直接読み書きして同じ判定を
@@ -557,53 +552,89 @@ export function EditorPanel({
     return () => scrollDOM.removeEventListener("scroll", handleEditorScroll);
   }, [note?.id, handleEditorScroll, isPreviewOpen]);
 
-  /**
-   * 画像ファイルをサーバーにアップロードし、Markdown の画像記法をエディタに挿入するハンドラ。
-   * アップロード中は「uploading」プレースホルダを挿入し、完了後に本 URL で差し替える。
-   * エラー時はプレースホルダを除去する。
-   */
-  const handleImageUpload = useCallback(async (file: File) => {
+  useEffect(() => {
+    const pending = pendingImageUploadsRef.current;
+    return () => {
+      pending.clear();
+      clearTimeout(imageUploadErrorTimerRef.current);
+    };
+  }, []);
+
+  const handleImageUpload = useCallback(async (file: File, dropPosition?: number) => {
     if (!file.type.startsWith("image/")) return;
 
+    clearTimeout(imageUploadErrorTimerRef.current);
     const MAX_SIZE = 10 * 1024 * 1024; // 10MB — must match backend/app/routers/images.py MAX_FILE_SIZE
     if (file.size > MAX_SIZE) {
       setImageUploadError(t("editor.imageTooLarge"));
-      setTimeout(() => setImageUploadError(null), 5000);
+      imageUploadErrorTimerRef.current = setTimeout(() => setImageUploadError(null), 5000);
       return;
     }
 
-    const placeholder = `![${t("editor.uploading")}]()`;
-    const currentValue = currentContentRef.current;
     const view = editorRef.current?.view();
-    const insertPos = view?.state.selection.main.from ?? currentValue.length;
-
-    setEditorContent(currentValue.slice(0, insertPos) + placeholder + currentValue.slice(insertPos));
-    view?.dispatch({ selection: { anchor: insertPos + placeholder.length } });
+    if (!view) return;
+    const upload = {
+      position: dropPosition ?? view.state.selection.main.from,
+      sequence: nextImageUploadSequenceRef.current++,
+    };
+    const pending = pendingImageUploadsRef.current;
+    pending.add(upload);
+    setPendingImageCount(pending.size);
+    setImageUploadError(null);
 
     try {
       const api = await getApi();
       const { url } = await api.uploadImage(file);
-      setEditorContent(currentContentRef.current.replace(placeholder, `![image](${url})`));
+      if (!pending.has(upload)) return;
+
+      const { position } = upload;
+      const insert = `![image](${url})`;
+      const end = position + insert.length;
+      const editor = editorRef.current;
+      if (editor) {
+        const selection = editor.view()?.state.selection.main;
+        const cursor = selection?.empty && selection.from === position ? end : undefined;
+        editor.replaceRange(position, position, insert, cursor);
+      } else {
+        const body = currentContentRef.current.replace(/\r\n?/g, "\n");
+        const changes = ChangeSet.of({ from: position, insert }, body.length);
+        handleEditorChange(body.slice(0, position) + insert + body.slice(position), changes);
+      }
+      // Later uploads at this position follow the inserted image. Typing leaves them in place.
+      for (const other of pending) {
+        if (other.position === position && other.sequence > upload.sequence) {
+          other.position = end;
+        }
+      }
     } catch {
-      setEditorContent(currentContentRef.current.replace(placeholder, ""));
+      if (pending.has(upload)) {
+        clearTimeout(imageUploadErrorTimerRef.current);
+        setImageUploadError(t("editor.imageUploadFailed"));
+      }
+    } finally {
+      if (pending.delete(upload)) setPendingImageCount(pending.size);
     }
-  }, [getApi, setEditorContent, t]);
+  }, [getApi, handleEditorChange, t]);
 
 
 
   // Fullscreen API toggle
   const toggleFullscreen = useCallback(async () => {
-    if (!document.fullscreenElement) {
-      await fullscreenContainerRef.current?.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
+    try {
+      if (!document.fullscreenElement) {
+        await fullscreenContainerRef.current?.requestFullscreen?.();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // The browser can deny fullscreen if the document loses user activation.
     }
   }, []);
 
   // Sync React state with Fullscreen API (handles ESC key from browser)
   useEffect(() => {
     const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      setIsFullscreen(!!document.fullscreenElement && document.fullscreenElement === fullscreenContainerRef.current);
     };
     document.addEventListener("fullscreenchange", handleFullscreenChange);
     return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
@@ -612,7 +643,8 @@ export function EditorPanel({
   // Fullscreen keyboard shortcut (Ctrl/Cmd+Shift+F)
   useEffect(() => {
     const handleGlobalKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "F" && (e.ctrlKey || e.metaKey) && e.shiftKey) {
+      if (!e.defaultPrevented && !e.repeat && e.key.toLowerCase() === "f" &&
+          (e.ctrlKey || e.metaKey) && e.shiftKey && fullscreenContainerRef.current?.getClientRects().length) {
         e.preventDefault();
         toggleFullscreen();
       }
@@ -621,9 +653,10 @@ export function EditorPanel({
     return () => document.removeEventListener("keydown", handleGlobalKeyDown);
   }, [toggleFullscreen]);
 
-  // JSON export handlers
+  // Export handlers
   const handleExportMarkdown = useCallback(() => {
-    const markdown = `# ${currentTitleRef.current}\n\n${currentContentRef.current}`;
+    const body = currentContentRef.current;
+    const markdown = hasLeadingYamlFrontmatter(body) ? body : `# ${currentTitleRef.current}\n\n${body}`;
     downloadFile(markdown, `${currentTitleRef.current || "untitled"}.md`, "text/markdown");
   }, []);
 
@@ -775,10 +808,18 @@ export function EditorPanel({
                   : "editor-preview-layout"
               }
             >
-              {/* Image upload error message */}
-              {imageUploadError && (
-                <div className="absolute top-2 left-1/2 -translate-x-1/2 z-50 bg-destructive text-destructive-foreground text-sm px-4 py-2 rounded shadow-md">
-                  {imageUploadError}
+              {(imageUploadError || pendingImageCount > 0) && (
+                <div className="absolute top-2 left-1/2 -translate-x-1/2 z-50 space-y-1 text-sm">
+                  {imageUploadError && (
+                    <div role="alert" className="bg-destructive text-destructive-foreground px-4 py-2 rounded shadow-md">
+                      {imageUploadError}
+                    </div>
+                  )}
+                  {pendingImageCount > 0 && (
+                    <div role="status" className="bg-background text-muted-foreground px-4 py-2 rounded shadow-md">
+                      {t("editor.uploading")}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -819,12 +860,16 @@ export function EditorPanel({
                         setIsDraggingOver(true);
                       }}
                       onDragLeave={() => setIsDraggingOver(false)}
-                      onDrop={async (e) => {
-                        e.preventDefault();
+                      onDropCapture={(e) => {
                         setIsDraggingOver(false);
                         const file = e.dataTransfer.files[0];
-                        if (file) await handleImageUpload(file);
+                        if (!file?.type.startsWith("image/")) return;
+                        // Prevent CodeMirror from also reading the dropped image as text.
+                        e.preventDefault();
+                        const position = editorRef.current?.view()?.posAtCoords({ x: e.clientX, y: e.clientY });
+                        void handleImageUpload(file, position ?? undefined);
                       }}
+                      onDrop={(e) => e.preventDefault()}
                     >
                       <MarkdownEditor
                         ref={editorRef}
@@ -864,8 +909,8 @@ export function EditorPanel({
                         />
                       )}
                       <EditorMarkdownPreview
-                        deferredContent={deferredContent}
-                        markdownComponents={markdownComponents}
+                        deferredContent={previewContent}
+                        onToggleCheckbox={handleToggleCheckbox}
                         previewContainerRef={previewContainerRef}
                         onPreviewScroll={handlePreviewScroll}
                         isDesktopViewport={isDesktopViewport}

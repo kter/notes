@@ -11,7 +11,7 @@
  */
 "use client";
 
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, type ChangeDesc } from "@codemirror/state";
 import { EditorView, keymap, drawSelection, placeholder as cmPlaceholder } from "@codemirror/view";
 import { history, defaultKeymap, historyKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -29,13 +29,14 @@ import { handleTextPasteWithoutTrailingLineBreak } from "./extensions/paste";
 export interface MarkdownEditorHandle {
   getValue: () => string;
   setValue: (value: string) => void;
+  replaceRange: (from: number, to: number, insert: string, cursor?: number) => void;
   focus: () => void;
   view: () => EditorView | null;
 }
 
 interface MarkdownEditorProps {
   initialValue: string;
-  onChange?: (value: string) => void;
+  onChange?: (value: string, changes: ChangeDesc) => void;
   onBlur?: () => void;
   onSelectionChange?: (selection: EditorSelection | null) => void;
   onPasteImage?: (file: File) => void;
@@ -100,7 +101,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         indentGuide,
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
-            onChangeRef.current?.(update.state.doc.toString());
+            onChangeRef.current?.(update.state.doc.toString(), update.changes);
           }
           if (update.selectionSet || update.docChanged) {
             const { from, to } = update.state.selection.main;
@@ -188,6 +189,12 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         const view = viewRef.current;
         if (!view) return;
         view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+      },
+      replaceRange: (from: number, to: number, insert: string, cursor?: number) => {
+        viewRef.current?.dispatch({
+          changes: { from, to, insert },
+          selection: cursor === undefined ? undefined : { anchor: cursor },
+        });
       },
       focus: () => viewRef.current?.focus(),
       view: () => viewRef.current,

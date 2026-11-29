@@ -9,6 +9,12 @@ import remarkFrontmatter from "remark-frontmatter";
 import type { Root } from "mdast";
 import type { Plugin } from "unified";
 
+export function hasLeadingYamlFrontmatter(content: string): boolean {
+  const [firstLine, ...remainingLines] = content.split(/\r\n?|\n/);
+  const fence = /^---[ \t]*$/;
+  return fence.test(firstLine) && remainingLines.some((line) => fence.test(line));
+}
+
 export const remarkMetadata: Plugin<[], Root> = function () {
   this.use(remarkFrontmatter, ["yaml"]);
 

@@ -2,10 +2,10 @@
  * buildTaskDecorations のユニットテスト。
  * TaskMarker ノードに対してチェックボックスウィジェットデコレーションが
  * 正しく生成されることを検証する。
- * DOM / change イベントのテストは行わない。
+ * チェックボックス操作で対応するソース位置が更新されることも検証する。
  */
-import { describe, expect, it } from "vitest";
-import { EditorState, EditorSelection, type Range } from "@codemirror/state";
+import { describe, expect, it, vi } from "vitest";
+import { EditorState, EditorSelection, type Range, type TransactionSpec } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
@@ -126,6 +126,41 @@ describe("buildTaskDecorations — plain bullet list", () => {
     const state = makeState(doc, 0);
     const decs = buildTaskDecorations(state, makeFakeView(state));
     expect(decs.length).toBe(0);
+  });
+});
+
+describe("TaskCheckboxWidget change", () => {
+  it.each([
+    ["> - [ ] quoted", 0, "> - [x] quoted"],
+    ["1) [ ] ordered", 0, "1) [x] ordered"],
+    ["1. [ ] ordered", 0, "1. [x] ordered"],
+    ["> 1) [ ] outer\n>    - [X] nested", 1, "> 1) [ ] outer\n>    - [ ] nested"],
+  ])("toggles the rendered marker in %j", (source, index, expected) => {
+    let state = makeState(source);
+    const dispatch = vi.fn((spec: TransactionSpec) => { state = state.update(spec).state; });
+    const view = { ...makeFakeView(state), get state() { return state; }, dispatch } as unknown as EditorView;
+    const widget = getWidget(buildTaskDecorations(state, view)[index]);
+    const checkbox = widget.toDOM(view) as HTMLInputElement;
+    checkbox.checked = !checkbox.checked;
+    checkbox.dispatchEvent(new Event("change"));
+
+    expect(state.doc.toString()).toBe(expected);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(state.selection.main.head).toBe(0);
+  });
+
+  it("uses the current marker when CodeMirror reuses a checkbox DOM node", () => {
+    let state = makeState("- [ ] first\n- [ ] second");
+    const dispatch = vi.fn((spec: TransactionSpec) => { state = state.update(spec).state; });
+    const view = { ...makeFakeView(state), get state() { return state; }, dispatch } as unknown as EditorView;
+    const [first, second] = buildTaskDecorations(state, view).map(getWidget);
+    const checkbox = first.toDOM(view) as HTMLInputElement;
+    expect(second.updateDOM(checkbox, view)).toBe(true);
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change"));
+
+    expect(state.doc.toString()).toBe("- [ ] first\n- [x] second");
+    expect(dispatch).toHaveBeenCalledTimes(1);
   });
 });
 

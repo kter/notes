@@ -147,16 +147,21 @@ export const EditorToolbar = memo(function EditorToolbar({
               size="sm"
               onClick={() => setIsFolderDropdownOpen(!isFolderDropdownOpen)}
               className="gap-1 md:gap-2"
+              aria-expanded={isFolderDropdownOpen}
               data-testid="editor-folder-dropdown"
             >
               <FolderIcon className="h-4 w-4" />
+              <span className="sr-only sm:hidden">{t("editor.moveToFolder")}</span>
               <span className="max-w-[80px] md:max-w-[120px] truncate hidden sm:inline">
                 {currentFolder?.name || t("sidebar.allNotes")}
               </span>
               <ChevronDownIcon className="h-3 w-3" />
             </Button>
             {isFolderDropdownOpen && (
-              <div className="absolute top-full left-0 mt-1 w-48 bg-popover border border-border rounded-md shadow-lg z-50">
+              <div
+                className="absolute top-full left-0 mt-1 w-48 max-h-[50dvh] overflow-y-auto overscroll-contain bg-popover border border-border rounded-md shadow-lg z-50"
+                data-testid="editor-folder-menu"
+              >
                 <div className="py-1">
                   <button
                     className={`w-full text-left px-3 py-2 text-sm hover:bg-accent ${
@@ -252,6 +257,8 @@ export const EditorToolbar = memo(function EditorToolbar({
             size="sm"
             onClick={onPreviewToggle}
             className="gap-1 md:gap-2"
+            aria-label={t("editor.preview")}
+            aria-pressed={isPreviewOpen}
             data-testid="editor-preview-toggle"
             disabled={hasPendingEditProposal}
           >
@@ -366,6 +373,7 @@ export const EditorToolbar = memo(function EditorToolbar({
             onClick={() => {
               setConfirmDeleteNoteOpen(true);
             }}
+            aria-label={t("noteList.deleteNote")}
             data-testid="editor-delete-note-button"
           >
             <TrashIcon className="h-4 w-4" />

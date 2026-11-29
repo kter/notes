@@ -10,7 +10,7 @@
  */
 "use client";
 
-import { memo } from "react";
+import { memo, type MouseEventHandler } from "react";
 import { LogOutIcon, SettingsIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,7 @@ import { useTranslation } from "@/hooks";
 interface WorkspaceSidebarFooterProps {
   isSidebarOpen: boolean;
   userEmail?: string;
-  onOpenSettings: () => void;
+  onOpenSettings: MouseEventHandler<HTMLButtonElement>;
   onSignOut: () => void | Promise<void>;
 }
 

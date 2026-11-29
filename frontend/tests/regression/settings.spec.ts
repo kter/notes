@@ -6,7 +6,7 @@ const SNAPSHOT_WARMUP = { attempts: 12, delayMs: 5000, timeoutMs: 30000 };
 
 async function openSettings(page: Parameters<typeof waitForWorkspaceSnapshotReady>[0], isMobile: boolean) {
   if (isMobile) {
-    await page.getByTestId('mobile-nav-folders').click();
+    await page.getByTestId('mobile-nav-folders').press('Enter');
     await expect(page.getByTestId('mobile-layout-folders')).toBeVisible();
   }
   const container = isMobile
@@ -18,6 +18,7 @@ async function openSettings(page: Parameters<typeof waitForWorkspaceSnapshotRead
   const settingsButton = container.getByTestId('settings-button').first();
   await expect(settingsButton).toBeVisible({ timeout: 60000 });
   await settingsButton.click();
+  return settingsButton;
 }
 
 test.describe('Regression: Settings', () => {
@@ -30,7 +31,7 @@ test.describe('Regression: Settings', () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForLoadState('networkidle');
 
-    await openSettings(page, isMobile);
+    const settingsButton = await openSettings(page, isMobile);
 
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: /^Settings$|^設定$/i })).toBeVisible({ timeout: 10000 });
@@ -42,6 +43,12 @@ test.describe('Regression: Settings', () => {
 
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible({ timeout: 10000 });
+    await expect(settingsButton).toBeFocused();
+
+    await settingsButton.click();
+    await dialog.getByRole('button', { name: /^(Close|閉じる)$/ }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect(settingsButton).toBeFocused();
   });
 
   test('should switch language and persist after save', async ({ page, isMobile, browserName }) => {

@@ -14,6 +14,8 @@
 export const en = {
   // Common
   common: {
+    retry: "Retry",
+    close: "Close",
     save: "Save",
     cancel: "Cancel",
     confirm: "Confirm",
@@ -209,7 +211,56 @@ export const en = {
   },
 
   // Auth
+  landing: {
+    appName: "Notes",
+    getStarted: "Get Started",
+    heroTitle: "Your Notes, Supercharged with AI",
+    heroDescription: "A beautiful, Mac-inspired notes app with AI-powered summarization and Q&A. Organize your thoughts, get instant insights.",
+    startFree: "Start for Free",
+    foldersTitle: "Organize with Folders",
+    foldersDescription: "Keep your notes organized with a familiar folder structure, just like Mac Notes.",
+    summaryTitle: "AI Summarization",
+    summaryDescription: "Get instant AI-powered summaries of your notes with a single click.",
+    chatTitle: "Chat with Your Notes",
+    chatDescription: "Ask questions about your notes and get intelligent answers powered by Claude.",
+    footer: "Built with Next.js, FastAPI, and Amazon Bedrock",
+  },
+
   auth: {
+    welcomeBack: "Welcome back",
+    signInDescription: "Sign in to your account",
+    signIn: "Sign In",
+    signingIn: "Signing in...",
+    credentialsRequired: "Enter your email and password",
+    invalidCredentials: "Check your email and password and try again.",
+    signInFailed: "Sign in failed",
+    or: "or",
+    signInWithPasskey: "Sign in with a passkey",
+    passkeyHint: "Just your email — no password needed",
+    passkeyEmailRequired: "Enter your email above, then tap the passkey button",
+    passkeySignInFailed: "Passkey sign in failed",
+    noAccount: "Don't have an account?",
+    signUp: "Sign up",
+    backHome: "← Back to home",
+    createAccountTitle: "Create an account",
+    registrationDescription: "Start organizing your notes with AI",
+    passwordRequirements: "At least 8 characters with uppercase, lowercase, number, and symbol",
+    confirmPassword: "Confirm Password",
+    passwordsDoNotMatch: "Passwords do not match",
+    passwordTooShort: "Password must be at least 8 characters",
+    createAccount: "Create Account",
+    creatingAccount: "Creating account...",
+    registrationFailed: "Registration failed",
+    accountExists: "An account already exists for this email address.",
+    verifyEmail: "Verify your email",
+    codeSent: "We sent a code to {email}",
+    verificationCode: "Verification Code",
+    verifying: "Verifying...",
+    verifyAndSignIn: "Verify & Sign In",
+    confirmationFailed: "Confirmation failed",
+    invalidCode: "Check the verification code and try again.",
+    expiredCode: "The verification code has expired.",
+    alreadyHaveAccount: "Already have an account?",
     login: "Login",
     register: "Register",
     email: "Email",
@@ -259,9 +310,11 @@ export const en = {
 
   // Share
   share: {
+    copyError: "Couldn’t copy the share link. Select the URL above and copy it manually.",
+    loadError: "Couldn’t check the sharing status.",
     title: "Share Note",
     description: "Anyone with this link can view this note",
-    copyLink: "Copy Link",
+    copyLink: "Copy share link",
     copied: "Copied!",
     revokeShare: "Revoke Share",
     revokeConfirm: "Revoke access to this shared note?",
@@ -335,6 +388,8 @@ export const en = {
 // Export type
 export type TranslationKeys = {
   common: {
+    retry: string;
+    close: string;
     save: string;
     cancel: string;
     confirm: string;
@@ -515,7 +570,55 @@ export type TranslationKeys = {
     editFailed: string;
     contentChanged: string;
   };
+  landing: {
+    appName: string;
+    getStarted: string;
+    heroTitle: string;
+    heroDescription: string;
+    startFree: string;
+    foldersTitle: string;
+    foldersDescription: string;
+    summaryTitle: string;
+    summaryDescription: string;
+    chatTitle: string;
+    chatDescription: string;
+    footer: string;
+  };
   auth: {
+    welcomeBack: string;
+    signInDescription: string;
+    signIn: string;
+    signingIn: string;
+    credentialsRequired: string;
+    invalidCredentials: string;
+    signInFailed: string;
+    or: string;
+    signInWithPasskey: string;
+    passkeyHint: string;
+    passkeyEmailRequired: string;
+    passkeySignInFailed: string;
+    noAccount: string;
+    signUp: string;
+    backHome: string;
+    createAccountTitle: string;
+    registrationDescription: string;
+    passwordRequirements: string;
+    confirmPassword: string;
+    passwordsDoNotMatch: string;
+    passwordTooShort: string;
+    createAccount: string;
+    creatingAccount: string;
+    registrationFailed: string;
+    accountExists: string;
+    verifyEmail: string;
+    codeSent: string;
+    verificationCode: string;
+    verifying: string;
+    verifyAndSignIn: string;
+    confirmationFailed: string;
+    invalidCode: string;
+    expiredCode: string;
+    alreadyHaveAccount: string;
     login: string;
     register: string;
     email: string;
@@ -557,6 +660,8 @@ export type TranslationKeys = {
     retryExhausted: string;
   };
   share: {
+    copyError: string;
+    loadError: string;
     title: string;
     description: string;
     copyLink: string;

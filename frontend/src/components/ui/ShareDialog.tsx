@@ -9,7 +9,7 @@
  */
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -26,35 +26,57 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 interface ShareDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  shareUrl: string | null;
+  shareUrl: string | null | undefined;
   isLoading: boolean;
+  onRetryShareStatus: () => void;
   onCreateShare: () => void;
   onRevokeShare: () => void;
 }
 
 /**
  * 共有ダイアログ本体。
- * shareUrl が null の場合は「共有リンク作成」ボタンを、存在する場合はコピー・削除 UI を表示する。
- * isLoading 中はスピナーを表示してユーザー操作をブロックする。
+ * 共有リンクの有無に応じて作成またはコピー・削除を案内する。
+ * 読み込みが失敗した場合は共有状態の取得を再試行できる。
  */
 export function ShareDialog({
   isOpen,
   onClose,
   shareUrl,
   isLoading,
+  onRetryShareStatus,
   onCreateShare,
   onRevokeShare,
 }: ShareDialogProps) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
+  const [copyResult, setCopyResult] = useState<{ success: boolean } | null>(null);
+  const copyAttemptRef = useRef(0);
   const [confirmRevokeOpen, setConfirmRevokeOpen] = useState(false);
+
+  useEffect(() => {
+    if (!copyResult?.success) return;
+    const timeout = setTimeout(() => setCopyResult(null), 2000);
+    return () => clearTimeout(timeout);
+  }, [copyResult]);
+
+  const resetCopyResult = () => {
+    copyAttemptRef.current += 1;
+    setCopyResult(null);
+  };
 
   /** 共有 URL をクリップボードにコピーし、2 秒間コピー完了フィードバックを表示する。 */
   const handleCopy = async () => {
-    if (shareUrl) {
+    if (!shareUrl) return;
+    resetCopyResult();
+    const attempt = copyAttemptRef.current;
+    let success = false;
+    try {
       await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      success = true;
+    } catch {
+      // The URL stays available for manual copying.
+    }
+    if (attempt === copyAttemptRef.current) {
+      setCopyResult({ success });
     }
   };
 
@@ -70,10 +92,16 @@ export function ShareDialog({
       onOpenChange={setConfirmRevokeOpen}
       title={t("share.revokeShare")}
       description={t("share.revokeConfirm")}
-      onConfirm={onRevokeShare}
+      onConfirm={() => {
+        resetCopyResult();
+        onRevokeShare();
+      }}
     />
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-md" data-testid="share-dialog">
+    <Dialog open={isOpen} onOpenChange={() => {
+      resetCopyResult();
+      onClose();
+    }}>
+      <DialogContent className="sm:max-w-md" closeLabel={t("common.close")} data-testid="share-dialog">
         <DialogHeader>
           <DialogTitle>{t("share.title")}</DialogTitle>
           <DialogDescription>{t("share.description")}</DialogDescription>
@@ -82,6 +110,11 @@ export function ShareDialog({
         {isLoading ? (
           <div className="flex items-center justify-center py-8">
             <Loader2Icon className="h-6 w-6 animate-spin text-muted-foreground" />
+          </div>
+        ) : shareUrl === undefined ? (
+          <div className="flex flex-col items-center gap-4 py-4">
+            <p role="alert" className="text-sm text-destructive">{t("share.loadError")}</p>
+            <Button onClick={onRetryShareStatus}>{t("common.retry")}</Button>
           </div>
         ) : shareUrl ? (
           <div className="space-y-4">
@@ -96,9 +129,10 @@ export function ShareDialog({
                 variant="outline"
                 size="icon"
                 onClick={handleCopy}
+                aria-label={t("share.copyLink")}
                 data-testid="share-copy-button"
               >
-                {copied ? (
+                {copyResult?.success ? (
                   <CheckIcon className="h-4 w-4 text-green-500" />
                 ) : (
                   <CopyIcon className="h-4 w-4" />
@@ -106,8 +140,11 @@ export function ShareDialog({
               </Button>
             </div>
             
-            {copied && (
+            {copyResult?.success && (
               <p className="text-sm text-green-600">{t("share.copied")}</p>
+            )}
+            {copyResult?.success === false && (
+              <p role="alert" className="text-sm text-destructive">{t("share.copyError")}</p>
             )}
             
             <div className="flex justify-between items-center pt-2 border-t">

@@ -28,8 +28,16 @@ const LanguageContext = createContext<LanguageContextType | undefined>(undefined
 
 function detectBrowserLanguage(): "ja" | "en" {
   if (typeof window === "undefined") return "en";
-  const lang = navigator.language || navigator.languages?.[0] || "en";
-  return lang.startsWith("ja") ? "ja" : "en";
+  const preferredLanguages = navigator.languages?.length
+    ? navigator.languages
+    : [navigator.language];
+  for (const locale of preferredLanguages) {
+    const primaryLanguage = locale?.split("-")[0].toLowerCase();
+    if (primaryLanguage === "ja" || primaryLanguage === "en") {
+      return primaryLanguage;
+    }
+  }
+  return "en";
 }
 
 function getTranslations(effectiveLanguage: "ja" | "en"): TranslationKeys {
@@ -68,7 +76,11 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        setLanguageState(response.settings.language as Language);
+        setLanguageState(
+          response.settings.language === "ja" || response.settings.language === "en"
+            ? response.settings.language
+            : "auto"
+        );
       } catch (error) {
         if (!isActive) {
           return;
@@ -101,6 +113,10 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     }
     return language;
   }, [language]);
+
+  useEffect(() => {
+    document.documentElement.lang = effectiveLanguage;
+  }, [effectiveLanguage]);
 
   const translations = useMemo(() => {
     return getTranslations(effectiveLanguage);

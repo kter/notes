@@ -326,6 +326,31 @@ describe('EditorPanel', () => {
     expect(screen.getByText('editor.unsaved')).toBeInTheDocument()
   })
 
+  it('retries a failed share status request without suggesting a new link', async () => {
+    const getNoteShare = vi.fn()
+      .mockRejectedValueOnce(new Error('Service unavailable'))
+      .mockResolvedValueOnce({ share_token: 'existing-token' })
+    vi.mocked(useApi).mockReturnValue({ getApi: vi.fn().mockResolvedValue({ getNoteShare }) })
+
+    try {
+      render(<EditorPanel {...defaultProps} />)
+      fireEvent.click(screen.getByTestId('editor-share-button'))
+
+      const dialog = within(await screen.findByTestId('share-dialog'))
+      expect(await dialog.findByRole('alert')).toHaveTextContent('share.loadError')
+      expect(dialog.queryByTestId('share-create-button')).not.toBeInTheDocument()
+      fireEvent.click(dialog.getByRole('button', { name: 'common.retry' }))
+
+      expect(await dialog.findByTestId('share-url-input')).toHaveValue(
+        `${window.location.origin}/shared?token=existing-token`
+      )
+      expect(dialog.queryByRole('alert')).not.toBeInTheDocument()
+      expect(getNoteShare.mock.calls).toEqual([[mockNote.id], [mockNote.id]])
+    } finally {
+      vi.mocked(useApi).mockReturnValue({ getApi: vi.fn() })
+    }
+  })
+
   it('does not render the print preview during normal editing', () => {
     render(<EditorPanel {...defaultProps} />)
 

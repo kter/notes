@@ -142,7 +142,16 @@ function SharedNoteContent() {
 
           {/* Content */}
           <article className="markdown-preview prose prose-sm sm:prose-base dark:prose-invert max-w-none mb-16">
-            <ReactMarkdown remarkPlugins={REMARK_PLUGINS}>
+            <ReactMarkdown
+              remarkPlugins={REMARK_PLUGINS}
+              components={{
+                table: ({ children }) => (
+                  <div className="overflow-x-auto" tabIndex={0}>
+                    <table>{children}</table>
+                  </div>
+                ),
+              }}
+            >
               {note.content || t("shared.noContent")}
             </ReactMarkdown>
           </article>

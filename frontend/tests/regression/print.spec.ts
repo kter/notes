@@ -10,63 +10,76 @@ import {
 
 const SNAPSHOT_WARMUP = { attempts: 12, delayMs: 5000, timeoutMs: 30000 };
 
-test.describe('Regression: Print Preview (#49 portrait blank-page)', () => {
-  test.skip(({ isMobile }) => isMobile, 'Print preview is desktop-only');
+test.describe('Regression: A4 portrait printing', () => {
+  test.skip(({ isMobile, browserName }) => isMobile || browserName !== 'chromium', 'Requires desktop Chromium PDF output');
 
-  test('should render non-empty print preview in portrait orientation', async ({ page, browserName }) => {
-    if (browserName === 'webkit') test.skip();
+  test('prints a short note with wide Markdown on one page', async ({ page }, testInfo) => {
     test.setTimeout(120000);
 
     const folderName = `regression-print-folder-${Date.now()}`;
     const noteTitle = `regression-print-note-${Date.now()}`;
-    const noteContent = '# Print Test\n\nThis content must appear in the print preview.\n\n- Item 1\n- Item 2\n\n> Block quote for print regression.';
+    const noteContent = [
+      '# Print Test',
+      '',
+      'This content must appear in the print preview.',
+      '',
+      '| First column | Second column | Third column |',
+      '| --- | --- | --- |',
+      `| ${'a'.repeat(80)} | ${'b'.repeat(80)} | ${'c'.repeat(80)} |`,
+      '',
+      '```text',
+      `${'x'.repeat(240)} CODE END MARKER`,
+      '```',
+    ].join('\n');
 
     await page.goto('/');
     const folder = await createFolderFixture(page, folderName);
-    const note = await createNoteFixture(page, { title: noteTitle, content: noteContent, folder_id: folder.id });
+    let noteId: string | undefined;
+    try {
+      const note = await createNoteFixture(page, { title: noteTitle, content: noteContent, folder_id: folder.id });
+      noteId = note.id;
+      await waitForWorkspaceSnapshotReady(page, SNAPSHOT_WARMUP);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForLoadState('networkidle');
 
-    await waitForWorkspaceSnapshotReady(page, SNAPSHOT_WARMUP);
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle');
+      const layout = page.getByTestId('desktop-layout');
+      const folderItem = layout.getByTestId(`sidebar-folder-item-${folder.id}`);
+      await expect(folderItem).toBeVisible({ timeout: 30000 });
+      await folderItem.click();
 
-    const layout = page.getByTestId('desktop-layout');
+      const noteItem = layout.locator('[data-testid^="note-list-item-"]').filter({ hasText: noteTitle }).first();
+      await expect(noteItem).toBeVisible({ timeout: 30000 });
+      await noteItem.click();
+      await expect(layout.getByTestId('editor-title-input')).toHaveValue(noteTitle, { timeout: 20000 });
 
-    const folderItem = layout.getByTestId(`sidebar-folder-item-${folder.id}`);
-    await expect(folderItem).toBeVisible({ timeout: 30000 });
-    await folderItem.click();
+      // Keep the print portal mounted so Chromium can print it using page.pdf().
+      await page.evaluate(() => { window.print = () => {}; });
+      await layout.getByTestId('editor-print-button').click();
 
-    const noteItem = layout.locator('[data-testid^="note-list-item-"]').filter({ hasText: noteTitle }).first();
-    await expect(noteItem).toBeVisible({ timeout: 30000 });
-    await noteItem.click();
-    await expect(layout.getByTestId('editor-title-input')).toHaveValue(noteTitle, { timeout: 20000 });
+      await page.setViewportSize({ width: 794, height: 1123 }); // A4 portrait at 96 CSS pixels per inch
+      await page.emulateMedia({ media: 'print' });
+      const printPreview = page.getByTestId('editor-print-preview');
+      await expect(printPreview).toBeVisible();
+      await expect(layout).toBeHidden();
+      await expect(printPreview.locator('.note-print-title')).toHaveText(noteTitle);
+      await expect(printPreview).toContainText('This content must appear');
+      await expect(printPreview.locator('th').last()).toHaveText('Third column');
+      await expect(printPreview.locator('pre code')).toContainText('CODE END MARKER');
+      await page.evaluate(() => document.fonts.ready);
 
-    // Override window.print to prevent the browser print dialog (headless no-op, but explicit)
-    await page.evaluate(() => { window.print = () => {}; });
-
-    // Click the print button
-    const printButton = layout.getByTestId('editor-print-button');
-    await expect(printButton).toBeVisible({ timeout: 10000 });
-    await printButton.click();
-
-    // The print preview portal should appear in the DOM
-    const printPreview = page.getByTestId('editor-print-preview');
-    await expect(printPreview).toBeAttached({ timeout: 10000 });
-
-    // Verify title and content are present (regression: portrait mode was showing blank page)
-    await expect(printPreview).toContainText(noteTitle);
-    await expect(printPreview).toContainText('Print Test');
-    await expect(printPreview).toContainText('This content must appear');
-
-    // Verify the portal is not empty (guard against blank-page regression)
-    const innerText = await printPreview.innerText();
-    expect(innerText.trim().length).toBeGreaterThan(10);
-
-    // Verify CSS: the print portal should have portrait orientation via @page rule
-    // (We can't directly assert @page CSS, but we verify the portal div has the expected class)
-    await expect(printPreview).toHaveClass(/note-print-portal/);
-
-    // Cleanup
-    await deleteNoteFixture(page, note.id);
-    await deleteFolderFixture(page, folder.id);
+      const portalOverflows = await printPreview.evaluate((element) => element.scrollWidth > element.clientWidth + 1);
+      expect(portalOverflows).toBe(false);
+      const overflows = await printPreview.locator('table, th, td, pre').evaluateAll((elements) =>
+        elements.filter((element) => element.scrollWidth > element.clientWidth + 1).map((element) => element.tagName)
+      );
+      expect(overflows).toEqual([]);
+      const pdf = await page.pdf({ format: 'A4', landscape: false });
+      await testInfo.attach('A4 note PDF', { body: pdf, contentType: 'application/pdf' });
+      // Chromium emits one /Type /Page dictionary per physical page.
+      expect(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
+    } finally {
+      if (noteId) await deleteNoteFixture(page, noteId);
+      await deleteFolderFixture(page, folder.id);
+    }
   });
 });

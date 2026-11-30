@@ -64,7 +64,10 @@ test.describe('UI Loading States', () => {
 
   test('should show loading state when creating a note', async ({ page, isMobile, browserName }) => {
     if (browserName === 'webkit') test.skip(); // Flaky on WebKit
+    // The test now waits for the create response so the fixture cleanup sees the new note.
+    test.setTimeout(120000);
     await page.goto('/');
+    await prepareWorkspaceUi(page);
 
     // If mobile, navigate to notes view first if needed
     if (isMobile) {

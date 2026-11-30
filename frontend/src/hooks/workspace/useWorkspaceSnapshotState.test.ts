@@ -1,5 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ApiError } from "@/lib/api";
 
 import type { Folder, Note } from "@/types";
 
@@ -90,6 +92,10 @@ describe("useWorkspaceSnapshotState", () => {
     getWorkspaceCursorMock.mockReturnValue(null);
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("requests a full snapshot on a first visit", async () => {
     renderHook(() => useWorkspaceSnapshotState(true));
 
@@ -98,22 +104,53 @@ describe("useWorkspaceSnapshotState", () => {
   });
 
   it("can retry a failed first snapshot and load the workspace", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const note = buildNote();
-    getWorkspaceSnapshot.mockRejectedValueOnce(new Error("Service unavailable"));
+    getWorkspaceSnapshot
+      .mockRejectedValueOnce(new Error("Service unavailable"))
+      .mockRejectedValueOnce(new Error("Service unavailable"))
+      .mockRejectedValueOnce(new Error("Service unavailable"));
     getWorkspaceSnapshot.mockResolvedValueOnce({
       folders: [], notes: [note], cursor: "c2", server_time: note.updated_at,
     });
 
     const { result } = renderHook(() => useWorkspaceSnapshotState(true));
+    await act(() => vi.advanceTimersByTimeAsync(7_000));
     await waitFor(() => expect(result.current.hasLoadError).toBe(true));
     expect(result.current.notes).toEqual([]);
+    expect(getWorkspaceSnapshot).toHaveBeenCalledTimes(3);
 
     act(() => result.current.retryLoad());
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.hasLoadError).toBe(false);
     expect(result.current.notes).toEqual([note]);
+    expect(getWorkspaceSnapshot).toHaveBeenCalledTimes(4);
+  });
+
+  it("retries a transient first-snapshot failure before showing an error", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const note = buildNote();
+    getWorkspaceSnapshot.mockRejectedValueOnce(new ApiError(503, "Service Unavailable", {}));
+    getWorkspaceSnapshot.mockResolvedValueOnce({
+      folders: [], notes: [note], cursor: "c2", server_time: note.updated_at,
+    });
+
+    const { result } = renderHook(() => useWorkspaceSnapshotState(true));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+
+    await waitFor(() => expect(result.current.notes).toEqual([note]));
+    expect(result.current.hasLoadError).toBe(false);
     expect(getWorkspaceSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the error at once for a client error on the first snapshot", async () => {
+    getWorkspaceSnapshot.mockRejectedValueOnce(new ApiError(403, "Forbidden", {}));
+
+    const { result } = renderHook(() => useWorkspaceSnapshotState(true));
+
+    await waitFor(() => expect(result.current.hasLoadError).toBe(true));
+    expect(getWorkspaceSnapshot).toHaveBeenCalledTimes(1);
   });
 
   it("keeps cached notes visible when refreshing the snapshot fails", async () => {

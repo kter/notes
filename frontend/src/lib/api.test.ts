@@ -2,7 +2,18 @@ import { expect, it, vi } from "vitest";
 
 import { createApiClient } from "./api";
 
-it("rejects a stalled API request after 30 seconds", async () => {
+it.each([
+  {
+    name: "workspace changes",
+    timeoutMs: 30_000,
+    call: () => createApiClient(null).applyWorkspaceChanges({ changes: [] }),
+  },
+  {
+    name: "the workspace snapshot",
+    timeoutMs: 120_000,
+    call: () => createApiClient(null).getWorkspaceSnapshot(),
+  },
+])("rejects a stalled request for $name after its timeout", async ({ timeoutMs, call }) => {
   vi.useFakeTimers();
   const timeoutError = new DOMException("Request timed out", "TimeoutError");
   // The native AbortSignal.timeout timer is outside Vitest's fake clock.
@@ -22,10 +33,10 @@ it("rejects a stalled API request after 30 seconds", async () => {
   ));
 
   try {
-    const request = createApiClient(null).getWorkspaceSnapshot();
-    expect(timeout).toHaveBeenCalledWith(30_000);
+    const request = call();
+    expect(timeout).toHaveBeenCalledWith(timeoutMs);
     const rejected = expect(request).rejects.toBe(timeoutError);
-    await vi.advanceTimersByTimeAsync(29_999);
+    await vi.advanceTimersByTimeAsync(timeoutMs - 1);
     expect(didAbort).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await rejected;

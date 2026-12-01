@@ -43,6 +43,7 @@ interface SettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   tokenUsage?: TokenUsageRead | null;
+  triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 type SettingsErrorKey = "settings.loadError" | "settings.saveError" | "common.error";
@@ -65,6 +66,7 @@ export function SettingsDialog({
   open,
   onOpenChange,
   tokenUsage,
+  triggerRef,
 }: SettingsDialogProps) {
   const { getApi } = useApi();
   const { t, language, setLanguage } = useTranslation();
@@ -392,7 +394,17 @@ export function SettingsDialog({
       onConfirm={() => { if (confirmDeletePasskeyId) void handleDeletePasskey(confirmDeletePasskeyId); }}
     />
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent
+        className="sm:max-w-[500px]"
+        closeLabel={t("common.close")}
+        onCloseAutoFocus={(event) => {
+          const trigger = triggerRef?.current;
+          if (trigger?.isConnected) {
+            event.preventDefault();
+            trigger.focus();
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("settings.title")}</DialogTitle>
           <DialogDescription>{t("settings.description")}</DialogDescription>
@@ -402,8 +414,8 @@ export function SettingsDialog({
           <div className="flex items-center justify-center py-8">
             <Loader2Icon className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
-        ) : errorKey ? (
-          <div className="py-4 text-sm text-red-500">{t(errorKey)}</div>
+        ) : errorKey === "settings.loadError" ? (
+          <div role="alert" className="py-4 text-sm text-red-500">{t(errorKey)}</div>
         ) : (
           <div className="flex max-h-[80vh] flex-col overflow-hidden">
             <div className="flex-1 space-y-6 overflow-y-auto px-1 py-4 pr-6 -mr-6">
@@ -711,6 +723,10 @@ export function SettingsDialog({
                   />
                 </a>
               </div>
+
+              {errorKey && (
+                <p role="alert" className="text-sm text-red-500">{t(errorKey)}</p>
+              )}
 
               <div className="mt-auto flex justify-end gap-2 border-t pt-4">
                 <Button variant="outline" onClick={() => onOpenChange(false)}>

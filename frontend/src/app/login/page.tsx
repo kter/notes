@@ -8,6 +8,7 @@
  */
 "use client";
 
+import { logger } from "@/lib/logger";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -17,12 +18,14 @@ import { useAuth } from "@/lib/auth-context";
 import { FileTextIcon, Loader2Icon, KeyRoundIcon } from "lucide-react";
 import { isDevAuthBypass } from "@/lib/dev-bypass";
 import { getRememberedEmail, rememberEmail } from "@/lib/remembered-email";
+import { useTranslation } from "@/hooks/useTranslation";
 
 /**
  * ログインフォームコンポーネント。送信時に signIn を呼び出し、成功するとルートへリダイレクトする。
  * エラー発生時はフォーム内にエラーメッセージを表示し、ローディング中はボタンを無効化する。
  */
 export default function LoginPage() {
+  const { t } = useTranslation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +54,7 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) {
-      setError("Enter your email and password");
+      setError(t("auth.credentialsRequired"));
       return;
     }
     setError(null);
@@ -62,7 +65,10 @@ export default function LoginPage() {
       rememberEmail(email);
       router.push("/");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign in failed");
+      logger.error("Sign in failed", err);
+      const invalidCredentials = err instanceof Error &&
+        (err.name === "NotAuthorizedException" || err.name === "UserNotFoundException");
+      setError(t(invalidCredentials ? "auth.invalidCredentials" : "auth.signInFailed"));
     } finally {
       setIsLoading(false);
     }
@@ -71,7 +77,7 @@ export default function LoginPage() {
   // パスキーログインはメールのみで完了する（パスワードは不要）。
   const handlePasskeySignIn = async () => {
     if (!email) {
-      setError("Enter your email above, then tap the passkey button");
+      setError(t("auth.passkeyEmailRequired"));
       emailRef.current?.focus();
       return;
     }
@@ -83,7 +89,8 @@ export default function LoginPage() {
       rememberEmail(email);
       router.push("/");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Passkey sign in failed");
+      logger.error("Passkey sign in failed", err);
+      setError(t("auth.passkeySignInFailed"));
     } finally {
       setIsLoading(false);
     }
@@ -95,20 +102,20 @@ export default function LoginPage() {
         {/* Logo */}
         <div className="flex items-center justify-center gap-2 mb-8">
           <FileTextIcon className="h-10 w-10 text-primary" />
-          <span className="text-2xl font-bold">Notes</span>
+          <span className="text-2xl font-bold">{t("landing.appName")}</span>
         </div>
 
         {/* Form Card */}
         <div className="bg-zinc-800/50 rounded-xl border border-zinc-700/50 p-8">
-          <h1 className="text-2xl font-bold text-center mb-2">Welcome back</h1>
+          <h1 className="text-2xl font-bold text-center mb-2">{t("auth.welcomeBack")}</h1>
           <p className="text-muted-foreground text-center mb-6">
-            Sign in to your account
+            {t("auth.signInDescription")}
           </p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label htmlFor="email" className="block text-sm font-medium mb-2">
-                Email
+                {t("auth.email")}
               </label>
               <Input
                 ref={emailRef}
@@ -124,7 +131,7 @@ export default function LoginPage() {
 
             <div>
               <label htmlFor="password" className="block text-sm font-medium mb-2">
-                Password
+                {t("auth.password")}
               </label>
               <Input
                 id="password"
@@ -152,10 +159,10 @@ export default function LoginPage() {
               {isLoading ? (
                 <>
                   <Loader2Icon className="h-4 w-4 animate-spin mr-2" />
-                  Signing in...
+                  {t("auth.signingIn")}
                 </>
               ) : (
-                "Sign In"
+                t("auth.signIn")
               )}
             </Button>
           </form>
@@ -164,7 +171,7 @@ export default function LoginPage() {
             <>
               <div className="my-6 flex items-center gap-3">
                 <div className="h-px flex-1 bg-zinc-700/50" />
-                <span className="text-xs text-muted-foreground">or</span>
+                <span className="text-xs text-muted-foreground">{t("auth.or")}</span>
                 <div className="h-px flex-1 bg-zinc-700/50" />
               </div>
               <Button
@@ -176,25 +183,25 @@ export default function LoginPage() {
                 data-testid="login-passkey-button"
               >
                 <KeyRoundIcon className="h-4 w-4 mr-2" />
-                Sign in with a passkey
+                {t("auth.signInWithPasskey")}
               </Button>
               <p className="mt-2 text-center text-xs text-muted-foreground">
-                Just your email — no password needed
+                {t("auth.passkeyHint")}
               </p>
             </>
           )}
 
           <div className="mt-6 text-center text-sm">
-            <span className="text-muted-foreground">Don&apos;t have an account? </span>
+            <span className="text-muted-foreground">{t("auth.noAccount")} </span>
             <Link href="/register" className="text-primary hover:underline" data-testid="login-signup-link">
-              Sign up
+              {t("auth.signUp")}
             </Link>
           </div>
         </div>
 
         <div className="mt-4 text-center">
           <Link href="/" className="text-sm text-muted-foreground hover:text-foreground">
-            ← Back to home
+            {t("auth.backHome")}
           </Link>
         </div>
       </div>

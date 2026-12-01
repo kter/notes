@@ -14,6 +14,8 @@
 export const ja = {
   // Common
   common: {
+    retry: "再試行",
+    close: "閉じる",
     save: "保存",
     cancel: "キャンセル",
     confirm: "確認",
@@ -209,7 +211,56 @@ export const ja = {
   },
 
   // Auth
+  landing: {
+    appName: "Notes",
+    getStarted: "はじめる",
+    heroTitle: "AIでもっと便利に使えるノート",
+    heroDescription: "Macのメモアプリのような使い心地で、AI要約と質問機能も使えます。考えを整理し、ノートから必要な情報をすぐに見つけられます。",
+    startFree: "無料ではじめる",
+    foldersTitle: "フォルダで整理",
+    foldersDescription: "Macのメモアプリと同じように、ノートをフォルダに分けて整理できます。",
+    summaryTitle: "AI要約",
+    summaryDescription: "ワンクリックで、AIがノートの要点をまとめます。",
+    chatTitle: "ノートについて質問",
+    chatDescription: "ノートの内容について質問すると、Claudeが答えます。",
+    footer: "Next.js、FastAPI、Amazon Bedrockを使用しています",
+  },
+
   auth: {
+    welcomeBack: "おかえりなさい",
+    signInDescription: "アカウントにログインしてください",
+    signIn: "ログイン",
+    signingIn: "ログイン中...",
+    credentialsRequired: "メールアドレスとパスワードを入力してください",
+    invalidCredentials: "メールアドレスとパスワードを確認して、もう一度お試しください。",
+    signInFailed: "ログインできませんでした",
+    or: "または",
+    signInWithPasskey: "パスキーでログイン",
+    passkeyHint: "メールアドレスだけでログインできます",
+    passkeyEmailRequired: "メールアドレスを入力してから、パスキーでログインしてください",
+    passkeySignInFailed: "パスキーでログインできませんでした",
+    noAccount: "アカウントをお持ちでない方",
+    signUp: "新規登録",
+    backHome: "← ホームへ戻る",
+    createAccountTitle: "アカウントを作成",
+    registrationDescription: "AIを使ってノートを整理しましょう",
+    passwordRequirements: "英大文字、英小文字、数字、記号を含む8文字以上",
+    confirmPassword: "パスワード（確認）",
+    passwordsDoNotMatch: "パスワードが一致しません",
+    passwordTooShort: "パスワードは8文字以上で入力してください",
+    createAccount: "アカウントを作成",
+    creatingAccount: "アカウントを作成中...",
+    registrationFailed: "アカウントを作成できませんでした",
+    accountExists: "このメールアドレスはすでに登録されています。",
+    verifyEmail: "メールアドレスを確認",
+    codeSent: "{email} に確認コードを送信しました",
+    verificationCode: "確認コード",
+    verifying: "確認中...",
+    verifyAndSignIn: "確認してログイン",
+    confirmationFailed: "メールアドレスを確認できませんでした",
+    invalidCode: "確認コードを確かめて、もう一度お試しください。",
+    expiredCode: "確認コードの有効期限が切れています。",
+    alreadyHaveAccount: "アカウントをお持ちの方",
     login: "ログイン",
     register: "登録",
     email: "メールアドレス",
@@ -259,9 +310,11 @@ export const ja = {
 
   // Share
   share: {
+    copyError: "共有リンクをコピーできませんでした。上の欄でURLを選択し、手動でコピーしてください。",
+    loadError: "共有状態を確認できませんでした。",
     title: "ノートを共有",
     description: "このリンクを知っている人は誰でもこのノートを閲覧できます",
-    copyLink: "リンクをコピー",
+    copyLink: "共有リンクをコピー",
     copied: "コピーしました！",
     revokeShare: "共有を解除",
     revokeConfirm: "このノートの共有を解除しますか？",
@@ -335,6 +388,8 @@ export const ja = {
 // Structural type for translations (allows different string values)
 export type TranslationKeys = {
   common: {
+    retry: string;
+    close: string;
     save: string;
     cancel: string;
     delete: string;
@@ -513,7 +568,55 @@ export type TranslationKeys = {
     editFailed: string;
     contentChanged: string;
   };
+  landing: {
+    appName: string;
+    getStarted: string;
+    heroTitle: string;
+    heroDescription: string;
+    startFree: string;
+    foldersTitle: string;
+    foldersDescription: string;
+    summaryTitle: string;
+    summaryDescription: string;
+    chatTitle: string;
+    chatDescription: string;
+    footer: string;
+  };
   auth: {
+    welcomeBack: string;
+    signInDescription: string;
+    signIn: string;
+    signingIn: string;
+    credentialsRequired: string;
+    invalidCredentials: string;
+    signInFailed: string;
+    or: string;
+    signInWithPasskey: string;
+    passkeyHint: string;
+    passkeyEmailRequired: string;
+    passkeySignInFailed: string;
+    noAccount: string;
+    signUp: string;
+    backHome: string;
+    createAccountTitle: string;
+    registrationDescription: string;
+    passwordRequirements: string;
+    confirmPassword: string;
+    passwordsDoNotMatch: string;
+    passwordTooShort: string;
+    createAccount: string;
+    creatingAccount: string;
+    registrationFailed: string;
+    accountExists: string;
+    verifyEmail: string;
+    codeSent: string;
+    verificationCode: string;
+    verifying: string;
+    verifyAndSignIn: string;
+    confirmationFailed: string;
+    invalidCode: string;
+    expiredCode: string;
+    alreadyHaveAccount: string;
     login: string;
     register: string;
     email: string;
@@ -553,6 +656,8 @@ export type TranslationKeys = {
     retryingIn: string;
   };
   share: {
+    copyError: string;
+    loadError: string;
     title: string;
     description: string;
     copyLink: string;

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ShareDialog } from "./ShareDialog";
 
@@ -7,9 +7,13 @@ const mockT = vi.fn((key: string) => {
   const translations: Record<string, string> = {
     "common.confirm": "Confirm",
     "common.cancel": "Cancel",
+    "common.retry": "Retry",
+    "common.close": "Close",
     "share.title": "Share Note",
     "share.description": "Anyone with the link can view this note",
     "share.copied": "Link copied to clipboard!",
+    "share.copyLink": "Copy share link",
+    "share.copyError": "Couldn’t copy the share link. Select the URL above and copy it manually.",
     "share.viewOnlyNotice": "This link provides read-only access",
     "share.revokeShare": "Revoke",
     "share.noShare": "This note is not shared yet",
@@ -42,6 +46,7 @@ describe("ShareDialog", () => {
     onClose: vi.fn(),
     shareUrl: null,
     isLoading: false,
+    onRetryShareStatus: vi.fn(),
     onCreateShare: vi.fn(),
     onRevokeShare: vi.fn(),
   };
@@ -93,10 +98,10 @@ describe("ShareDialog", () => {
       expect(input).toHaveAttribute("readOnly");
     });
 
-    it("shows copy button", () => {
+    it("gives the copy button an accessible name", () => {
       render(<ShareDialog {...propsWithUrl} />);
       
-      expect(screen.getByTestId("share-copy-button")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Copy share link" })).toBeInTheDocument();
     });
 
     it("copies URL to clipboard when copy button is clicked", async () => {
@@ -112,6 +117,38 @@ describe("ShareDialog", () => {
       await waitFor(() => {
         expect(screen.getByText("Link copied to clipboard!")).toBeInTheDocument();
       });
+    });
+
+    it("keeps the URL available for manual copying after clipboard rejection", async () => {
+      mockClipboard.writeText.mockRejectedValueOnce(new DOMException("Clipboard denied", "NotAllowedError"));
+      render(<ShareDialog {...propsWithUrl} />);
+
+      const copyButton = screen.getByRole("button", { name: "Copy share link" });
+      fireEvent.click(copyButton);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("copy it manually");
+      expect(screen.getByTestId("share-url-input")).toHaveValue(propsWithUrl.shareUrl);
+
+      fireEvent.click(copyButton);
+      expect(await screen.findByText("Link copied to clipboard!")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("keeps the latest copy result when an earlier attempt fails late", async () => {
+      const firstCopy = Promise.withResolvers<void>();
+      mockClipboard.writeText.mockReturnValueOnce(firstCopy.promise);
+      render(<ShareDialog {...propsWithUrl} />);
+
+      const copyButton = screen.getByRole("button", { name: "Copy share link" });
+      fireEvent.click(copyButton);
+      fireEvent.click(copyButton);
+      await screen.findByText("Link copied to clipboard!");
+
+      await act(async () => {
+        firstCopy.reject(new DOMException("Clipboard denied", "NotAllowedError"));
+      });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText("Link copied to clipboard!")).toBeInTheDocument();
     });
 
     it("shows revoke button", () => {

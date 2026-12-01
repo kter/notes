@@ -173,6 +173,35 @@ describe("SettingsDialog", () => {
     });
   });
 
+  it("retains unsaved selections and allows retry after a failed save", async () => {
+    mockApi.updateSettings.mockRejectedValueOnce(new Error("Service unavailable"));
+    renderWithAuth(<SettingsDialog {...defaultProps} />);
+
+    const language = await screen.findByRole("combobox", { name: "Language" });
+    fireEvent.keyDown(language, { key: "Enter" });
+    fireEvent.keyDown(await screen.findByRole("option", { name: /Japanese/ }), { key: "Enter" });
+    const model = screen.getByRole("combobox", { name: "AI Model" });
+    fireEvent.keyDown(model, { key: "Enter" });
+    fireEvent.keyDown(await screen.findByRole("option", { name: /Model 2/ }), { key: "Enter" });
+
+    const saveButton = screen.getByRole("button", { name: "Save" });
+    fireEvent.click(saveButton);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to save settings");
+    expect(language).toHaveTextContent("Japanese");
+    expect(model).toHaveTextContent("Model 2");
+    expect(saveButton).toBeEnabled();
+    expect(setLanguageMock).not.toHaveBeenCalled();
+
+    fireEvent.click(saveButton);
+    expect(await screen.findByRole("button", { name: "Saved" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(mockApi.updateSettings.mock.calls).toEqual([
+      [{ llm_model_id: "model-2", language: "ja" }],
+      [{ llm_model_id: "model-2", language: "ja" }],
+    ]);
+  });
+
   it("creates an API key and shows the secret once", async () => {
     renderWithAuth(<SettingsDialog {...defaultProps} />);
 

@@ -9,6 +9,7 @@
  */
 "use client";
 
+import { useRef } from "react";
 import { AIChatPanel } from "@/components/ai";
 import {
   EditorPanel,
@@ -39,6 +40,7 @@ export function AuthenticatedWorkspace({
 }: AuthenticatedWorkspaceProps) {
   const { t } = useTranslation();
   const workspace = useWorkspaceState(true);
+  const settingsTriggerRef = useRef<HTMLButtonElement>(null);
   const pendingEditEntry = workspace.pendingEditEntry;
 
   if (workspace.isDataLoading) {
@@ -71,7 +73,10 @@ export function AuthenticatedWorkspace({
             <WorkspaceSidebarFooter
               isSidebarOpen={workspace.isSidebarOpen}
               userEmail={userEmail}
-              onOpenSettings={() => workspace.setIsSettingsOpen(true)}
+              onOpenSettings={(event) => {
+                settingsTriggerRef.current = event.currentTarget;
+                workspace.setIsSettingsOpen(true);
+              }}
               onSignOut={onSignOut}
             />
           </div>
@@ -158,6 +163,7 @@ export function AuthenticatedWorkspace({
         open={workspace.isSettingsOpen}
         onOpenChange={workspace.setIsSettingsOpen}
         tokenUsage={workspace.tokenUsage}
+        triggerRef={settingsTriggerRef}
       />
     </>
   );

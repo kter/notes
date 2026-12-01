@@ -107,7 +107,7 @@ export const EditorToolbar = memo(function EditorToolbar({
   const [isExportDropdownOpen, setIsExportDropdownOpen] = useState(false);
   const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
   const [isShareLoading, setIsShareLoading] = useState(false);
-  const [currentShare, setCurrentShare] = useState<NoteShare | null>(null);
+  const [currentShare, setCurrentShare] = useState<NoteShare | null>();
   const [confirmDeleteNoteOpen, setConfirmDeleteNoteOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const exportDropdownRef = useRef<HTMLDivElement>(null);
@@ -134,6 +134,18 @@ export const EditorToolbar = memo(function EditorToolbar({
     // 要約は保存済みの本文を対象にするため、先に未保存分を確定させる。
     onFlushPendingEdits();
     onSummarize(noteId);
+  };
+
+  const loadShareStatus = async () => {
+    setIsShareLoading(true);
+    try {
+      const api = await getApi();
+      setCurrentShare(await api.getNoteShare(noteId));
+    } catch {
+      setCurrentShare(undefined);
+    } finally {
+      setIsShareLoading(false);
+    }
   };
 
   return (
@@ -314,18 +326,9 @@ export const EditorToolbar = memo(function EditorToolbar({
           <Button
             variant="ghost"
             size="sm"
-            onClick={async () => {
+            onClick={() => {
               setIsShareDialogOpen(true);
-              setIsShareLoading(true);
-              try {
-                const api = await getApi();
-                const share = await api.getNoteShare(noteId);
-                setCurrentShare(share);
-              } catch {
-                setCurrentShare(null);
-              } finally {
-                setIsShareLoading(false);
-              }
+              if (!isShareLoading) void loadShareStatus();
             }}
             className="gap-1 md:gap-2"
             aria-label={t("editor.shareNote")}
@@ -395,9 +398,10 @@ export const EditorToolbar = memo(function EditorToolbar({
         shareUrl={
           currentShare
             ? `${window.location.origin}/shared?token=${currentShare.share_token}`
-            : null
+            : currentShare
         }
         isLoading={isShareLoading}
+        onRetryShareStatus={loadShareStatus}
         onCreateShare={async () => {
           setIsShareLoading(true);
           try {

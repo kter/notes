@@ -8,6 +8,7 @@
  */
 "use client";
 
+import { logger } from "@/lib/logger";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -16,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth-context";
 import { FileTextIcon, Loader2Icon } from "lucide-react";
 import { isDevAuthBypass } from "@/lib/dev-bypass";
+import { useTranslation } from "@/hooks/useTranslation";
 
 type Step = "register" | "confirm";
 
@@ -24,6 +26,7 @@ type Step = "register" | "confirm";
  * signUp が needsConfirmation を返した場合は確認コード入力画面へ遷移し、コード確認後に自動サインインしてルートへリダイレクトする。
  */
 export default function RegisterPage() {
+  const { t } = useTranslation();
   const [step, setStep] = useState<Step>("register");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -43,12 +46,12 @@ export default function RegisterPage() {
     setError(null);
 
     if (password !== confirmPassword) {
-      setError("Passwords do not match");
+      setError(t("auth.passwordsDoNotMatch"));
       return;
     }
 
     if (password.length < 8) {
-      setError("Password must be at least 8 characters");
+      setError(t("auth.passwordTooShort"));
       return;
     }
 
@@ -63,7 +66,14 @@ export default function RegisterPage() {
         router.push("/");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Registration failed");
+      logger.error("Registration failed", err);
+      if (err instanceof Error && err.name === "UsernameExistsException") {
+        setError(t("auth.accountExists"));
+      } else if (err instanceof Error && err.name === "InvalidPasswordException") {
+        setError(t("auth.passwordRequirements"));
+      } else {
+        setError(t("auth.registrationFailed"));
+      }
     } finally {
       setIsLoading(false);
     }
@@ -79,7 +89,14 @@ export default function RegisterPage() {
       await signIn(email, password);
       router.push("/");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Confirmation failed");
+      logger.error("Sign up confirmation failed", err);
+      if (err instanceof Error && err.name === "CodeMismatchException") {
+        setError(t("auth.invalidCode"));
+      } else if (err instanceof Error && err.name === "ExpiredCodeException") {
+        setError(t("auth.expiredCode"));
+      } else {
+        setError(t("auth.confirmationFailed"));
+      }
     } finally {
       setIsLoading(false);
     }
@@ -91,22 +108,22 @@ export default function RegisterPage() {
         {/* Logo */}
         <div className="flex items-center justify-center gap-2 mb-8">
           <FileTextIcon className="h-10 w-10 text-primary" />
-          <span className="text-2xl font-bold">Notes</span>
+          <span className="text-2xl font-bold">{t("landing.appName")}</span>
         </div>
 
         {/* Form Card */}
         <div className="bg-zinc-800/50 rounded-xl border border-zinc-700/50 p-8">
           {step === "register" ? (
             <>
-              <h1 className="text-2xl font-bold text-center mb-2">Create an account</h1>
+              <h1 className="text-2xl font-bold text-center mb-2">{t("auth.createAccountTitle")}</h1>
               <p className="text-muted-foreground text-center mb-6">
-                Start organizing your notes with AI
+                {t("auth.registrationDescription")}
               </p>
 
               <form onSubmit={handleRegister} className="space-y-4">
                 <div>
                   <label htmlFor="email" className="block text-sm font-medium mb-2">
-                    Email
+                    {t("auth.email")}
                   </label>
                   <Input
                     id="email"
@@ -122,7 +139,7 @@ export default function RegisterPage() {
 
                 <div>
                   <label htmlFor="password" className="block text-sm font-medium mb-2">
-                    Password
+                    {t("auth.password")}
                   </label>
                   <Input
                     id="password"
@@ -135,13 +152,13 @@ export default function RegisterPage() {
                     data-testid="register-password-input"
                   />
                   <p className="text-xs text-muted-foreground mt-1">
-                    At least 8 characters with uppercase, lowercase, number, and symbol
+                    {t("auth.passwordRequirements")}
                   </p>
                 </div>
 
                 <div>
                   <label htmlFor="confirmPassword" className="block text-sm font-medium mb-2">
-                    Confirm Password
+                    {t("auth.confirmPassword")}
                   </label>
                   <Input
                     id="confirmPassword"
@@ -165,25 +182,25 @@ export default function RegisterPage() {
                   {isLoading ? (
                     <>
                       <Loader2Icon className="h-4 w-4 animate-spin mr-2" />
-                      Creating account...
+                      {t("auth.creatingAccount")}
                     </>
                   ) : (
-                    "Create Account"
+                    t("auth.createAccount")
                   )}
                 </Button>
               </form>
             </>
           ) : (
             <>
-              <h1 className="text-2xl font-bold text-center mb-2">Verify your email</h1>
+              <h1 className="text-2xl font-bold text-center mb-2">{t("auth.verifyEmail")}</h1>
               <p className="text-muted-foreground text-center mb-6">
-                We sent a code to {email}
+                {t("auth.codeSent").replace("{email}", () => email)}
               </p>
 
               <form onSubmit={handleConfirm} className="space-y-4">
                 <div>
                   <label htmlFor="code" className="block text-sm font-medium mb-2">
-                    Verification Code
+                    {t("auth.verificationCode")}
                   </label>
                   <Input
                     id="code"
@@ -208,10 +225,10 @@ export default function RegisterPage() {
                   {isLoading ? (
                     <>
                       <Loader2Icon className="h-4 w-4 animate-spin mr-2" />
-                      Verifying...
+                      {t("auth.verifying")}
                     </>
                   ) : (
-                    "Verify & Sign In"
+                    t("auth.verifyAndSignIn")
                   )}
                 </Button>
               </form>
@@ -219,16 +236,16 @@ export default function RegisterPage() {
           )}
 
           <div className="mt-6 text-center text-sm">
-            <span className="text-muted-foreground">Already have an account? </span>
+            <span className="text-muted-foreground">{t("auth.alreadyHaveAccount")} </span>
             <Link href="/login" className="text-primary hover:underline">
-              Sign in
+              {t("auth.signIn")}
             </Link>
           </div>
         </div>
 
         <div className="mt-4 text-center">
           <Link href="/" className="text-sm text-muted-foreground hover:text-foreground">
-            ← Back to home
+            {t("auth.backHome")}
           </Link>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, waitFor, act } from "@testing-library/react";
+import { render, waitFor, act, fireEvent, screen } from "@testing-library/react";
+import { StrictMode } from "react";
 import { WeatherWidget } from "./WeatherWidget";
 
 vi.mock("@/hooks/useTranslation", () => ({
@@ -9,6 +10,10 @@ vi.mock("@/hooks/useTranslation", () => ({
         "weather.title": "Weather",
         "weather.temperature": "Temperature",
         "weather.lastUpdated": "Updated",
+        "weather.locationConsent": "Location access for weather",
+        "weather.locationDescription": "Your location is sent to Open-Meteo to get the local forecast. This app does not save it.",
+        "weather.allowLocation": "Allow",
+        "common.cancel": "Cancel",
         "weather.condition.clearSky": "Clear sky",
         "weather.condition.partlyCloudy": "Partly cloudy",
         "weather.condition.rain": "Rain",
@@ -21,13 +26,11 @@ vi.mock("@/hooks/useTranslation", () => ({
 }));
 
 const mockGeolocationSuccess = (latitude = 35.6762, longitude = 139.6503) => {
-  vi.stubGlobal("navigator", {
-    geolocation: {
-      getCurrentPosition: vi.fn((success) =>
-        success({ coords: { latitude, longitude } })
-      ),
-    },
-  });
+  const getCurrentPosition = vi.fn((success) =>
+    success({ coords: { latitude, longitude } })
+  );
+  vi.stubGlobal("navigator", { geolocation: { getCurrentPosition } });
+  return getCurrentPosition;
 };
 
 const mockGeolocationDenied = () => {
@@ -171,6 +174,52 @@ describe("WeatherWidget", () => {
     expect(getByTestId("weather-consent-chip")).toBeInTheDocument();
   });
 
+  it("位置情報の用途を表示し、キャンセルすると取得しない", () => {
+    localStorage.removeItem(CONSENT_KEY);
+    const getCurrentPosition = mockGeolocationSuccess();
+    const fetchMock = setupFetchMock();
+
+    render(<WeatherWidget />);
+    fireEvent.click(screen.getByRole("button", { name: "Location access for weather" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Location access for weather" });
+    expect(dialog).toHaveTextContent("Your location is sent to Open-Meteo to get the local forecast.");
+    expect(screen.getByTestId("weather-consent-allow")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(localStorage.getItem(CONSENT_KEY)).toBeNull();
+    expect(getCurrentPosition).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("一方で許可すると両方のウィジェットが同じ天気を表示する", async () => {
+    localStorage.removeItem(CONSENT_KEY);
+    const getCurrentPosition = mockGeolocationSuccess();
+    const fetchMock = setupFetchMock();
+
+    render(<><WeatherWidget /><WeatherWidget /></>);
+    fireEvent.click(screen.getAllByTestId("weather-consent-chip")[0]);
+    fireEvent.click(screen.getByTestId("weather-consent-allow"));
+
+    expect(screen.queryByTestId("weather-consent-chip")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText("18°")).toHaveLength(2));
+    expect(localStorage.getItem(CONSENT_KEY)).toBe("granted");
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("保存済みの同意で複数のウィジェットをマウントしても一度だけ取得する", async () => {
+    const getCurrentPosition = mockGeolocationSuccess();
+    const fetchMock = setupFetchMock();
+
+    render(<StrictMode><WeatherWidget /><WeatherWidget /></StrictMode>);
+
+    await waitFor(() => expect(screen.getAllByText("18°")).toHaveLength(2));
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   // -------------------------
   // エラー系（null を返す）
   // -------------------------
@@ -266,6 +315,7 @@ describe("WeatherWidget", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       unmount();
+      await act(async () => {});
 
       // アンマウント後に 30分経過
       vi.advanceTimersByTime(30 * 60 * 1000);

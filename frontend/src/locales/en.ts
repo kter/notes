@@ -100,6 +100,7 @@ export const en = {
     notes: "Notes",
     newNote: "New Note",
     noNotes: "No notes",
+    noSearchResults: 'No results found for "{{query}}"',
     searchPlaceholder: "Search notes...",
     untitled: "Untitled",
     deleteNote: "Delete note",
@@ -337,6 +338,9 @@ export const en = {
     title: "Weather",
     temperature: "Temperature",
     lastUpdated: "Updated",
+    locationConsent: "Location access for weather",
+    locationDescription: "Your location is sent to Open-Meteo to get the local forecast. This app does not save it.",
+    allowLocation: "Allow",
     condition: {
       clearSky: "Clear sky",
       mainlyClear: "Mainly clear",
@@ -467,6 +471,7 @@ export type TranslationKeys = {
     notes: string;
     newNote: string;
     noNotes: string;
+    noSearchResults: string;
     searchPlaceholder: string;
     untitled: string;
     deleteNote: string;
@@ -683,6 +688,9 @@ export type TranslationKeys = {
     title: string;
     temperature: string;
     lastUpdated: string;
+    locationConsent: string;
+    locationDescription: string;
+    allowLocation: string;
     condition: {
       clearSky: string;
       mainlyClear: string;

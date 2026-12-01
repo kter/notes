@@ -223,7 +223,7 @@ test.describe('Notes Functionality', () => {
     // 5. Verify negative search
     console.log('[E2E] Negative search test');
     await searchInput.fill(`Non-existent ${Date.now()}`);
-    await expect(listLayout.getByText(/No results found|ノートがありません/i).first()).toBeVisible({ timeout: 10000 });
+    await expect(listLayout.getByText(/No results found|に一致するノートが見つかりませんでした/i).first()).toBeVisible({ timeout: 10000 });
 
     // Clear search
     await searchInput.fill('');

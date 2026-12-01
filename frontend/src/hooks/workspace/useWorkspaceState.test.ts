@@ -142,7 +142,7 @@ describe("useWorkspaceState", () => {
 
   it("triggers immediate server sync when accepting an AI edit", () => {
     const handleUpdateNote = vi.fn();
-    const handleAcceptEdit = vi.fn().mockReturnValue("AI edited content");
+    const handleAcceptEdit = vi.fn().mockReturnValue({ noteId: "note-1", content: "AI edited content" });
 
     useNoteSyncEngineMock.mockReturnValue({
       syncStatus: { local: "saved", remote: "synced", isSaving: false },
@@ -158,6 +158,7 @@ describe("useWorkspaceState", () => {
           role: "assistant",
           content: "",
           editProposal: {
+            noteId: "note-1",
             originalContent: "Original",
             editedContent: "AI edited content",
             status: "pending",
@@ -194,7 +195,7 @@ describe("useWorkspaceState", () => {
 
   it("applies accepted AI edits to the selected note", () => {
     const handleUpdateNote = vi.fn();
-    const handleAcceptEdit = vi.fn().mockReturnValue("Edited content");
+    const handleAcceptEdit = vi.fn().mockReturnValue({ noteId: "note-1", content: "Edited content" });
 
     useNoteSyncEngineMock.mockReturnValue({
       syncStatus: { local: "saved", remote: "synced", isSaving: false },
@@ -210,6 +211,7 @@ describe("useWorkspaceState", () => {
           role: "assistant",
           content: "",
           editProposal: {
+            noteId: "note-1",
             originalContent: "Original content",
             editedContent: "Edited content",
             status: "pending",
@@ -237,7 +239,7 @@ describe("useWorkspaceState", () => {
       result.current.handleAcceptEditAndApply(0);
     });
 
-    expect(handleAcceptEdit).toHaveBeenCalledWith(0);
+    expect(handleAcceptEdit).toHaveBeenCalledWith(0, "note-1", "Original content");
     expect(handleUpdateNote).toHaveBeenCalledWith("note-1", {
       content: "Edited content",
     }, { immediate: true });
@@ -249,7 +251,7 @@ describe("useWorkspaceState", () => {
   });
 
   it("scopes contentOverride to the note it was created for and clears it on note switch", () => {
-    const handleAcceptEdit = vi.fn().mockReturnValue("Edited content");
+    const handleAcceptEdit = vi.fn().mockReturnValue({ noteId: "note-1", content: "Edited content" });
 
     useNoteSyncEngineMock.mockReturnValue({
       syncStatus: { local: "saved", remote: "synced", isSaving: false },
@@ -265,6 +267,7 @@ describe("useWorkspaceState", () => {
           role: "assistant",
           content: "",
           editProposal: {
+            noteId: "note-1",
             originalContent: "Original content",
             editedContent: "Edited content",
             status: "pending",
@@ -287,6 +290,7 @@ describe("useWorkspaceState", () => {
     act(() => {
       result.current.handleSelectNote("note-1");
     });
+    expect(result.current.pendingEditEntry?.index).toBe(0);
     act(() => {
       result.current.handleAcceptEditAndApply(0);
     });
@@ -304,24 +308,30 @@ describe("useWorkspaceState", () => {
     });
 
     expect(result.current.contentOverride).toBeNull();
+    expect(result.current.pendingEditEntry).toBeNull();
+    expect(result.current.handlePendingAcceptEdit).toBeUndefined();
   });
 
-  it("tracks editor selected text via handleEditorSelectionChange", () => {
+  it("tracks editor selection offsets for the active note only", () => {
     const { result } = renderHook(() => useWorkspaceState(true));
 
-    expect(result.current.getCurrentEditorSelectedText()).toBe("");
+    expect(result.current.getCurrentEditorSelection()).toBeNull();
 
+    const selection = { from: 4, to: 17, text: "selected text" };
     act(() => {
-      result.current.handleEditorSelectionChange("selected text");
+      result.current.handleSelectNote("note-1");
+    });
+    act(() => {
+      result.current.handleEditorSelectionChange(selection);
     });
 
-    expect(result.current.getCurrentEditorSelectedText()).toBe("selected text");
+    expect(result.current.getCurrentEditorSelection()).toEqual(selection);
 
     act(() => {
-      result.current.handleEditorSelectionChange("");
+      result.current.handleSelectNote("note-2");
     });
 
-    expect(result.current.getCurrentEditorSelectedText()).toBe("");
+    expect(result.current.getCurrentEditorSelection()).toBeNull();
   });
 
   it("notifies subscribers when editor selection changes", () => {
@@ -333,13 +343,13 @@ describe("useWorkspaceState", () => {
     });
 
     act(() => {
-      result.current.handleEditorSelectionChange("hello world");
+      result.current.handleEditorSelectionChange({ from: 0, to: 11, text: "hello world" });
     });
 
     expect(callback).toHaveBeenCalledTimes(1);
 
     act(() => {
-      result.current.handleEditorSelectionChange("updated");
+      result.current.handleEditorSelectionChange(null);
     });
 
     expect(callback).toHaveBeenCalledTimes(2);
@@ -359,7 +369,7 @@ describe("useWorkspaceState", () => {
     });
 
     act(() => {
-      result.current.handleEditorSelectionChange("text after unsubscribe");
+      result.current.handleEditorSelectionChange(null);
     });
 
     expect(callback).not.toHaveBeenCalled();
@@ -376,7 +386,7 @@ describe("useWorkspaceState", () => {
     });
 
     act(() => {
-      result.current.handleEditorSelectionChange("multi");
+      result.current.handleEditorSelectionChange({ from: 0, to: 5, text: "multi" });
     });
 
     expect(cb1).toHaveBeenCalledTimes(1);

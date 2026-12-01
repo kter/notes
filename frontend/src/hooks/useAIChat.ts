@@ -12,15 +12,25 @@
  *
  * 呼び出し関係: useWorkspaceState から呼ばれる。
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useApi } from "./useApi";
 import { useTranslation } from "./useTranslation";
 import { logger } from "@/lib/logger";
-import type { ChatMessage } from "@/types";
+import type { ChatMessage, ChatRequest, EditorSelection } from "@/types";
 
 export type ChatScope = "note" | "folder" | "all" | "selection";
 const JOB_POLL_INTERVAL_MS = 1500;
 const JOB_TIMEOUT_MS = 120000;
+
+function selectionMatches(content: string, { from, to, text }: EditorSelection) {
+  return Number.isInteger(from) && Number.isInteger(to) &&
+    from >= 0 && to > from && to <= content.length &&
+    content.slice(from, to) === text;
+}
+
+function replaceSelection(content: string, { from, to }: EditorSelection, replacement: string) {
+  return content.slice(0, from) + replacement + content.slice(to);
+}
 
 /**
  * 非同期 AI ジョブ（要約・チャット・編集）を完了/失敗まで一定間隔でポーリングする共通ヘルパ。
@@ -55,13 +65,20 @@ interface UseAIChatReturn {
     folderId?: string | null,
     selectedContent?: string
   ) => Promise<void>;
+  chatError: string | null;
+  canRetryMessage: boolean;
+  handleRetryMessage: () => Promise<void>;
   handleSendEditRequest: (
     instruction: string,
     currentContent: string,
-    noteId?: string,
-    selectionRange?: { start: number; end: number }
+    noteId: string,
+    selection?: EditorSelection | null
   ) => Promise<void>;
-  handleAcceptEdit: (messageIndex: number) => string | null;
+  handleAcceptEdit: (
+    messageIndex: number,
+    noteId: string,
+    currentContent: string
+  ) => { noteId: string; content: string } | null;
   handleRejectEdit: (messageIndex: number) => void;
   clearChat: () => void;
 }
@@ -72,6 +89,12 @@ export function useAIChat(onTokenUsage?: (tokens: number) => void): UseAIChatRet
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [isAILoading, setIsAILoading] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
+  const [failedChat, setFailedChat] = useState<{
+    request: ChatRequest;
+    error: string;
+    retryable: boolean;
+  } | null>(null);
+  const activeChatRequest = useRef<ChatRequest | null>(null);
 
   // We no longer clear chat automatically when note changes to allow persistent chat.
   // The user can clear it manually if needed.
@@ -107,28 +130,15 @@ export function useAIChat(onTokenUsage?: (tokens: number) => void): UseAIChatRet
     }
   };
 
-  const handleSendMessage = async (
-    message: string,
-    scope: ChatScope,
-    noteId?: string | null,
-    folderId?: string | null,
-    selectedContent?: string
-  ) => {
-    const userMessage: ChatMessage = { role: "user", content: message };
-    setChatMessages((prev) => [...prev, userMessage]);
+  const runChatRequest = async (request: ChatRequest) => {
+    activeChatRequest.current = request;
+    setFailedChat(null);
     setIsAILoading(true);
 
     try {
       const apiClient = await getApi();
       // 非同期ジョブを作成しポーリングで回答を取得する（30 秒同期上限の回避）
-      const created = await apiClient.createChatJob({
-        scope,
-        note_id: noteId || undefined,
-        folder_id: folderId || undefined,
-        question: message,
-        history: chatMessages,
-        selected_content: scope === "selection" ? selectedContent : undefined,
-      });
+      const created = await apiClient.createChatJob(request);
       const job = await pollJob(created, (id) => apiClient.getAIJob(id));
 
       if (job.status === "failed") {
@@ -143,30 +153,71 @@ export function useAIChat(onTokenUsage?: (tokens: number) => void): UseAIChatRet
         role: "assistant",
         content: job.result ?? "",
       };
-      setChatMessages((prev) => [...prev, assistantMessage]);
+      if (activeChatRequest.current === request) {
+        setChatMessages((prev) => [...prev, assistantMessage]);
+      }
     } catch (error: unknown) {
       logger.error("Failed to chat", error);
-      if ((error as { status?: number })?.status === 429) {
-        setChatMessages((prev) => [...prev, { role: "assistant", content: t("aiEdit.tokenLimitExceeded") }]);
+      if (activeChatRequest.current === request) {
+        const retryable = (error as { status?: number })?.status !== 429;
+        setFailedChat({
+          request,
+          error: retryable ? t("ai.chatFailed") : t("aiEdit.tokenLimitExceeded"),
+          retryable,
+        });
       }
     } finally {
-      setIsAILoading(false);
+      if (activeChatRequest.current === request) {
+        activeChatRequest.current = null;
+      }
+      if (!activeChatRequest.current) {
+        setIsAILoading(false);
+      }
+    }
+  };
+
+  const handleSendMessage = async (
+    message: string,
+    scope: ChatScope,
+    noteId?: string | null,
+    folderId?: string | null,
+    selectedContent?: string
+  ) => {
+    if (isAILoading || activeChatRequest.current || (scope === "note" && !noteId)) return;
+
+    setChatMessages((prev) => [...prev, { role: "user", content: message }]);
+    await runChatRequest({
+      scope,
+      note_id: noteId || undefined,
+      folder_id: folderId || undefined,
+      question: message,
+      history: chatMessages,
+      selected_content: scope === "selection" ? selectedContent : undefined,
+    });
+  };
+
+  const handleRetryMessage = async () => {
+    if (failedChat?.retryable && !isAILoading && !activeChatRequest.current) {
+      await runChatRequest(failedChat.request);
     }
   };
 
   const handleSendEditRequest = async (
     instruction: string,
     currentContent: string,
-    noteId?: string,
-    selectionRange?: { start: number; end: number }
+    noteId: string,
+    selection?: EditorSelection | null
   ) => {
+    if (selection && !selectionMatches(currentContent, selection)) {
+      setChatMessages((prev) => [...prev, { role: "assistant", content: t("aiEdit.contentChanged") }]);
+      return;
+    }
+
     const userMessage: ChatMessage = { role: "user", content: instruction };
     setChatMessages((prev) => [...prev, userMessage]);
     setIsAILoading(true);
 
-    const contentToEdit = selectionRange
-      ? currentContent.slice(selectionRange.start, selectionRange.end)
-      : currentContent;
+    const contentToEdit = selection?.text ?? currentContent;
 
     try {
       const apiClient = await getApi();
@@ -184,40 +235,38 @@ export function useAIChat(onTokenUsage?: (tokens: number) => void): UseAIChatRet
         throw new Error(job.error_message || "Edit job failed");
       }
 
-      const result = {
-        edited_content: job.edited_content || currentContent,
-        tokens_used: job.tokens_used,
-      };
-
-      if (result.tokens_used && onTokenUsage) {
-        onTokenUsage(result.tokens_used);
+      if (job.tokens_used && onTokenUsage) {
+        onTokenUsage(job.tokens_used);
       }
 
-      const assistantMessage: ChatMessage = {
-        role: "assistant",
-        content: result.edited_content === contentToEdit
-          ? instruction
-          : "",
-        editProposal: {
-          originalContent: currentContent,
-          editedContent: selectionRange
-            ? currentContent.slice(0, selectionRange.start) + result.edited_content + currentContent.slice(selectionRange.end)
-            : result.edited_content,
-          status: result.edited_content === contentToEdit ? undefined : "pending",
-          selectionRange,
-        },
-      };
+      if (!selection && currentContent.trim() && !job.edited_content?.trim()) {
+        setChatMessages((prev) => [
+          ...prev,
+          { role: "assistant", content: t("aiEdit.editFailed") },
+        ]);
+        return;
+      }
 
-      // If no changes, show a message instead of diff
-      if (result.edited_content === contentToEdit) {
-        assistantMessage.content = "";
-        assistantMessage.editProposal = undefined;
+      const editedContent = job.edited_content ?? contentToEdit;
+      if (editedContent === contentToEdit) {
         setChatMessages((prev) => [
           ...prev,
           { role: "assistant", content: t("aiEdit.noChanges") },
         ]);
       } else {
-        setChatMessages((prev) => [...prev, assistantMessage]);
+        setChatMessages((prev) => [...prev, {
+          role: "assistant",
+          content: "",
+          editProposal: {
+            noteId,
+            originalContent: currentContent,
+            editedContent: selection
+              ? replaceSelection(currentContent, selection, editedContent)
+              : editedContent,
+            status: "pending",
+            selection: selection ? { ...selection, replacement: editedContent } : undefined,
+          },
+        }]);
       }
     } catch (error: unknown) {
       logger.error("Failed to edit", error);
@@ -245,19 +294,30 @@ export function useAIChat(onTokenUsage?: (tokens: number) => void): UseAIChatRet
     }
   };
 
-  const handleAcceptEdit = (messageIndex: number): string | null => {
-    const msg = chatMessages[messageIndex];
-    if (!msg?.editProposal || msg.editProposal.status !== "pending") return null;
+  const handleAcceptEdit: UseAIChatReturn["handleAcceptEdit"] = (messageIndex, noteId, currentContent) => {
+    const proposal = chatMessages[messageIndex]?.editProposal;
+    if (proposal?.noteId !== noteId || proposal.status !== "pending" || proposal.isStale) return null;
 
-    const editedContent = msg.editProposal.editedContent;
+    const { selection } = proposal;
+    const isStale = selection
+      ? !selectionMatches(currentContent, selection)
+      : currentContent !== proposal.originalContent;
+    const updatedProposal = isStale
+      ? { ...proposal, isStale: true }
+      : { ...proposal, status: "accepted" as const };
     setChatMessages((prev) =>
       prev.map((m, i) =>
-        i === messageIndex && m.editProposal
-          ? { ...m, editProposal: { ...m.editProposal, status: "accepted" as const } }
+        i === messageIndex && m.editProposal === proposal
+          ? { ...m, editProposal: updatedProposal }
           : m
       )
     );
-    return editedContent;
+    if (isStale) return null;
+
+    const content = selection
+      ? replaceSelection(currentContent, selection, selection.replacement)
+      : proposal.editedContent;
+    return { noteId: proposal.noteId, content };
   };
 
   const handleRejectEdit = (messageIndex: number) => {
@@ -271,6 +331,8 @@ export function useAIChat(onTokenUsage?: (tokens: number) => void): UseAIChatRet
   };
 
   const clearChat = () => {
+    activeChatRequest.current = null;
+    setFailedChat(null);
     setChatMessages([]);
   };
 
@@ -281,6 +343,9 @@ export function useAIChat(onTokenUsage?: (tokens: number) => void): UseAIChatRet
     setIsEditMode,
     handleSummarize,
     handleSendMessage,
+    chatError: failedChat?.error ?? null,
+    canRetryMessage: failedChat?.retryable ?? false,
+    handleRetryMessage,
     handleSendEditRequest,
     handleAcceptEdit,
     handleRejectEdit,

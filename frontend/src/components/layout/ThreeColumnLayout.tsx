@@ -72,7 +72,7 @@ export const ThreeColumnLayout = memo(function ThreeColumnLayout({
         {isSidebarOpen ? (
           <>
             <aside
-              className="flex-shrink-0 border-r border-border/50 bg-sidebar h-full"
+              className="flex-shrink-0 border-r border-border/50 bg-sidebar h-full max-xl:max-w-[31.25%]"
               style={{ width: sidebarResize.width }}
             >
               <div className="h-full w-full">
@@ -106,7 +106,7 @@ export const ThreeColumnLayout = memo(function ThreeColumnLayout({
         {isNoteListOpen ? (
           <>
             <div
-              className="flex-shrink-0 border-r border-border/50 bg-card/50 h-full flex flex-col"
+              className="flex-shrink-0 border-r border-border/50 bg-card/50 h-full flex flex-col max-xl:max-w-[37.5%]"
               style={{ width: noteListResize.width }}
             >
               {noteList}

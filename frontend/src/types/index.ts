@@ -117,11 +117,19 @@ export interface AIJob {
   completed_at: string | null;
 }
 
+export interface EditorSelection {
+  from: number;
+  to: number;
+  text: string;
+}
+
 export interface EditProposal {
+  noteId: string;
   originalContent: string;
   editedContent: string;
   status?: "pending" | "accepted" | "rejected";
-  selectionRange?: { start: number; end: number };
+  selection?: EditorSelection & { replacement: string };
+  isStale?: boolean;
 }
 
 export interface ChatMessage {

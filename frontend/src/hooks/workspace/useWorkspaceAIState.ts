@@ -25,6 +25,7 @@ interface ContentOverride {
 interface AIStateOptions {
   isAuthenticated: boolean;
   selectedNoteId: string | null;
+  getCurrentEditorContent: () => string;
   setContentOverride: (
     updater: (prev: ContentOverride | null) => ContentOverride | null
   ) => void;
@@ -41,6 +42,7 @@ interface AIStateOptions {
 export function useWorkspaceAIState({
   isAuthenticated,
   selectedNoteId,
+  getCurrentEditorContent,
   setContentOverride,
   handleUpdateNote,
   triggerServerSync,
@@ -55,6 +57,9 @@ export function useWorkspaceAIState({
     setIsEditMode,
     handleSummarize,
     handleSendMessage,
+    chatError,
+    canRetryMessage,
+    handleRetryMessage,
     handleSendEditRequest,
     handleAcceptEdit,
     handleRejectEdit,
@@ -63,21 +68,19 @@ export function useWorkspaceAIState({
 
   const handleAcceptEditAndApply = useCallback(
     (messageIndex: number) => {
-      const editedContent = handleAcceptEdit(messageIndex);
-      if (editedContent && selectedNoteId) {
-        setContentOverride((prev) => ({
-          noteId: selectedNoteId,
-          content: editedContent,
-          version: (prev?.version ?? 0) + 1,
-        }));
-        handleUpdateNote(
-          selectedNoteId,
-          { content: editedContent },
-          { immediate: true }
-        );
-      }
+      if (!selectedNoteId) return;
+      const accepted = handleAcceptEdit(messageIndex, selectedNoteId, getCurrentEditorContent());
+      if (!accepted) return;
+
+      const { noteId, content } = accepted;
+      setContentOverride((prev) => ({
+        noteId,
+        content,
+        version: (prev?.version ?? 0) + 1,
+      }));
+      handleUpdateNote(noteId, { content }, { immediate: true });
     },
-    [handleAcceptEdit, handleUpdateNote, selectedNoteId, setContentOverride]
+    [getCurrentEditorContent, handleAcceptEdit, handleUpdateNote, selectedNoteId, setContentOverride]
   );
 
   const pendingEditEntry = useMemo(
@@ -87,10 +90,12 @@ export function useWorkspaceAIState({
         index: number;
       } | null>(
         (found, message, index) =>
-          message.editProposal?.status === "pending" ? { message, index } : found,
+          message.editProposal?.status === "pending" && message.editProposal.noteId === selectedNoteId
+            ? { message, index }
+            : found,
         null
       ),
-    [chatMessages]
+    [chatMessages, selectedNoteId]
   );
 
   const handleSummarizeNote = useCallback(
@@ -101,16 +106,6 @@ export function useWorkspaceAIState({
       setMobileView("chat");
     },
     [triggerServerSync, handleSummarize, setIsChatOpen, setMobileView]
-  );
-
-  const handleSendEditRequestFromPanel = useCallback(
-    (
-      instruction: string,
-      content: string,
-      noteId?: string,
-      selectionRange?: { start: number; end: number }
-    ) => handleSendEditRequest(instruction, content, noteId, selectionRange),
-    [handleSendEditRequest]
   );
 
   const handlePendingAcceptEdit = useMemo(
@@ -132,18 +127,20 @@ export function useWorkspaceAIState({
   return {
     tokenUsage,
     chatMessages,
+    chatError,
+    canRetryMessage,
     isAILoading,
     isEditMode,
     setIsEditMode,
     handleSummarize,
     handleSendMessage,
+    handleRetryMessage,
     handleSendEditRequest,
     handleAcceptEditAndApply,
     handleRejectEdit,
     clearChat,
     pendingEditEntry,
     handleSummarizeNote,
-    handleSendEditRequestFromPanel,
     handlePendingAcceptEdit,
     handlePendingRejectEdit,
   };

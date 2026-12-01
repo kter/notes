@@ -12,7 +12,7 @@
 
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
-import type { Note, Folder, TokenUsageRead, EditProposal } from "@/types";
+import type { Note, Folder, TokenUsageRead, EditProposal, EditorSelection } from "@/types";
 import { DiffView } from "@/components/ai/DiffView";
 import { useApi, useTranslation } from "@/hooks";
 import { useEffect, useState, useRef, useCallback, useMemo, useDeferredValue, startTransition, type KeyboardEvent } from "react";
@@ -67,7 +67,7 @@ interface EditorPanelProps {
   savedHash?: string;
   tokenUsage?: TokenUsageRead | null;
   onContentChange?: (content: string) => void;
-  onSelectionChange?: (selectedText: string) => void;
+  onSelectionChange?: (selection: EditorSelection | null) => void;
   contentOverride?: { noteId: string; content: string; version: number } | null;
   pendingEditProposal?: EditProposal | null;
   onAcceptEdit?: () => void;
@@ -694,7 +694,7 @@ export function EditorPanel({
 
   if (!note) {
     return (
-      <div className="flex-1 flex items-center justify-center text-muted-foreground">
+      <div className="flex-1 min-w-0 overflow-hidden flex items-center justify-center text-muted-foreground">
         <div className="text-center">
           <p className="text-lg">{t("editor.noNoteSelected")}</p>
           <p className="text-sm mt-1">{t("editor.selectNoteHint")}</p>
@@ -793,6 +793,7 @@ export function EditorPanel({
                     onAccept={onAcceptEdit ?? (() => {})}
                     onReject={onRejectEdit ?? (() => {})}
                     isApplied={null}
+                    isStale={pendingEditProposal.isStale}
                     fullSize
                   />
                 </div>
@@ -828,7 +829,7 @@ export function EditorPanel({
                       <MarkdownEditor
                         ref={editorRef}
                         key={note?.id}
-                        initialValue={initialBody}
+                        initialValue={content}
                         onChange={handleEditorChange}
                         onBlur={handleBlur}
                         onSelectionChange={onSelectionChange}

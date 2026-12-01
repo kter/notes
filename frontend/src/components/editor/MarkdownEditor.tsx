@@ -19,6 +19,7 @@ import { GFM } from "@lezer/markdown";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import type { EditorDisplayMode } from "@/hooks/useEditorDisplayMode";
+import type { EditorSelection } from "@/types";
 import { markdownIndentKeymap } from "./extensions/markdownIndent";
 import { markdownListContinuationKeymap } from "./extensions/markdownListContinuation";
 import { indentGuide } from "./extensions/indentGuide";
@@ -36,7 +37,7 @@ interface MarkdownEditorProps {
   initialValue: string;
   onChange?: (value: string) => void;
   onBlur?: () => void;
-  onSelectionChange?: (selectedText: string) => void;
+  onSelectionChange?: (selection: EditorSelection | null) => void;
   onPasteImage?: (file: File) => void;
   className?: string;
   placeholder?: string;
@@ -101,10 +102,10 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           if (update.docChanged) {
             onChangeRef.current?.(update.state.doc.toString());
           }
-          if (update.selectionSet && onSelectionChangeRef.current) {
+          if (update.selectionSet || update.docChanged) {
             const { from, to } = update.state.selection.main;
-            onSelectionChangeRef.current(
-              from === to ? "" : update.state.sliceDoc(from, to)
+            onSelectionChangeRef.current?.(
+              from === to ? null : { from, to, text: update.state.sliceDoc(from, to) }
             );
           }
         }),
@@ -158,6 +159,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       }
 
       const state = EditorState.create({ doc: initialValue, extensions });
+      onSelectionChangeRef.current?.(null);
       const view = new EditorView({ state, parent: containerRef.current });
       viewRef.current = view;
 

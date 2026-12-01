@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/hooks", () => ({
   useTranslation: () => ({
-    t: (key: string, _opts?: unknown) => key,
+    t: (key: string) => key,
   }),
 }));
 
@@ -18,7 +18,7 @@ vi.mock("./DiffView", () => ({
 }));
 
 import { AIChatPanel } from "./AIChatPanel";
-import type { Note, Folder } from "@/types";
+import type { EditorSelection, Note, Folder } from "@/types";
 
 const makeNote = (overrides: Partial<Note> = {}): Note => ({
   id: "note-1",
@@ -60,6 +60,53 @@ describe("AIChatPanel", () => {
     expect(screen.getByTitle("ai.openAIChat")).toBeInTheDocument();
   });
 
+  it("blocks sending Current Note questions without a note, including Enter", () => {
+    const { rerender } = render(<AIChatPanel {...defaultProps} />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "My question" } });
+
+    expect(screen.getByText("ai.noteContextRequired")).toBeInTheDocument();
+    expect(screen.getByTestId("ai-chat-send-button")).toBeDisabled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(defaultProps.onSendMessage).not.toHaveBeenCalled();
+    expect(input).toHaveValue("My question");
+
+    rerender(<AIChatPanel {...defaultProps} selectedNote={makeNote()} />);
+    fireEvent.click(screen.getByTestId("ai-chat-send-button"));
+    expect(defaultProps.onSendMessage).toHaveBeenCalledWith(
+      "My question", "note", "note-1", null, undefined
+    );
+  });
+
+  it("shows a chat error with a retry action", () => {
+    const onRetryMessage = vi.fn();
+    render(
+      <AIChatPanel
+        {...defaultProps}
+        chatError="ai.chatFailed"
+        canRetryMessage
+        onRetryMessage={onRetryMessage}
+      />
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("ai.chatFailed");
+    fireEvent.click(screen.getByRole("button", { name: "ai.retryMessage" }));
+    expect(onRetryMessage).toHaveBeenCalledOnce();
+  });
+
+  it("shows the token-limit error without a retry action", () => {
+    render(
+      <AIChatPanel
+        {...defaultProps}
+        chatError="aiEdit.tokenLimitExceeded"
+        canRetryMessage={false}
+        onRetryMessage={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("aiEdit.tokenLimitExceeded");
+    expect(screen.queryByRole("button", { name: "ai.retryMessage" })).not.toBeInTheDocument();
+  });
+
   describe("1.7: getter-based content and selection", () => {
     it("passes content from getCurrentEditorContent getter to onSendEditRequest at send time", () => {
       const onSendEditRequest = vi.fn();
@@ -73,8 +120,6 @@ describe("AIChatPanel", () => {
           isEditMode={true}
           onSendEditRequest={onSendEditRequest}
           getCurrentEditorContent={getCurrentEditorContent}
-          getCurrentEditorSelectedText={() => ""}
-          subscribeToEditorSelectionChange={() => () => {}}
         />
       );
 
@@ -91,10 +136,10 @@ describe("AIChatPanel", () => {
       expect(getCurrentEditorContent).toHaveBeenCalledTimes(1);
     });
 
-    it("computes selectionRange at send time from getter values", () => {
+    it("sends the editor offsets for the second occurrence of identical text", () => {
       const onSendEditRequest = vi.fn();
-      const content = "hello world foo bar";
-      const selected = "world foo";
+      const content = "Repeated text\nRepeated text";
+      const selection = { from: 14, to: 27, text: "Repeated text" };
 
       render(
         <AIChatPanel
@@ -103,7 +148,7 @@ describe("AIChatPanel", () => {
           isEditMode={true}
           onSendEditRequest={onSendEditRequest}
           getCurrentEditorContent={() => content}
-          getCurrentEditorSelectedText={() => selected}
+          getCurrentEditorSelection={() => selection}
           subscribeToEditorSelectionChange={() => () => {}}
         />
       );
@@ -112,32 +157,29 @@ describe("AIChatPanel", () => {
       fireEvent.change(textarea, { target: { value: "fix this" } });
       fireEvent.click(screen.getByTestId("ai-chat-send-button"));
 
-      const expectedStart = content.indexOf(selected);
       expect(onSendEditRequest).toHaveBeenCalledWith(
         "fix this",
         content,
         "note-1",
-        { start: expectedStart, end: expectedStart + selected.length }
+        selection
       );
     });
 
     it("shows selection line count in edit mode when subscription fires", () => {
       let notifySubscribers: () => void = () => {};
-      let currentSelectedText = "";
+      let currentSelection: EditorSelection | null = null;
 
       const subscribeToEditorSelectionChange = (cb: () => void) => {
         notifySubscribers = cb;
         return () => {};
       };
-      const getCurrentEditorSelectedText = () => currentSelectedText;
-
       render(
         <AIChatPanel
           {...defaultProps}
           selectedNote={makeNote()}
           isEditMode={true}
           subscribeToEditorSelectionChange={subscribeToEditorSelectionChange}
-          getCurrentEditorSelectedText={getCurrentEditorSelectedText}
+          getCurrentEditorSelection={() => currentSelection}
           getCurrentEditorContent={() => ""}
         />
       );
@@ -147,7 +189,7 @@ describe("AIChatPanel", () => {
 
       // Simulate selection change
       act(() => {
-        currentSelectedText = "line 1\nline 2\nline 3";
+        currentSelection = { from: 0, to: 20, text: "line 1\nline 2\nline 3" };
         notifySubscribers();
       });
 
@@ -158,7 +200,7 @@ describe("AIChatPanel", () => {
     it("sends selected text via onSendMessage when scope is selection", async () => {
       const onSendMessage = vi.fn();
       let notifySubscribers: () => void = () => {};
-      let currentSelectedText = "";
+      let currentSelection: EditorSelection | null = null;
 
       const subscribeToEditorSelectionChange = (cb: () => void) => {
         notifySubscribers = cb;
@@ -172,14 +214,14 @@ describe("AIChatPanel", () => {
           isEditMode={false}
           onSendMessage={onSendMessage}
           subscribeToEditorSelectionChange={subscribeToEditorSelectionChange}
-          getCurrentEditorSelectedText={() => currentSelectedText}
+          getCurrentEditorSelection={() => currentSelection}
           getCurrentEditorContent={() => ""}
         />
       );
 
       // Simulate selection so that "selection" scope option appears
       act(() => {
-        currentSelectedText = "some selected text";
+        currentSelection = { from: 0, to: 18, text: "some selected text" };
         notifySubscribers();
       });
 

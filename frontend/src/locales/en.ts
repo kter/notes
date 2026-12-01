@@ -162,13 +162,16 @@ export const en = {
     chatPlaceholder: "Ask a question...",
     send: "Send",
     clearChat: "Clear",
+    closeAIChat: "Close AI Chat",
+    chatFailed: "Your question could not be processed. Please try again.",
+    retryMessage: "Retry",
     summary: "Summary",
     emptyNote: "Note content is empty",
     chatContext: "Chat Context",
     currentNote: "Current Note",
     currentFolder: "Current Folder",
     allNotes: "All Notes",
-    noNoteSelected: "No note selected",
+    noteContextRequired: "Open a note or choose a different chat context to send your question.",
     noFolderSelected: "No folder selected",
     allNotesAndFolders: "All notes and folders",
     untitled: "Untitled",
@@ -200,6 +203,7 @@ export const en = {
     reviewInEditor: "Edit proposal ready — review in editor",
     tokenLimitExceeded: "Error: Monthly token limit exceeded. Please try again next month or adjust your settings.",
     editFailed: "Error: Failed to edit content. Please try again.",
+    contentChanged: "The note has changed. Select the text again or request a new edit.",
   },
 
   // Auth
@@ -466,13 +470,16 @@ export type TranslationKeys = {
     chatPlaceholder: string;
     send: string;
     clearChat: string;
+    closeAIChat: string;
+    chatFailed: string;
+    retryMessage: string;
     summary: string;
     emptyNote: string;
     chatContext: string;
     currentNote: string;
     currentFolder: string;
     allNotes: string;
-    noNoteSelected: string;
+    noteContextRequired: string;
     noFolderSelected: string;
     allNotesAndFolders: string;
     untitled: string;
@@ -502,6 +509,7 @@ export type TranslationKeys = {
     reviewInEditor: string;
     tokenLimitExceeded: string;
     editFailed: string;
+    contentChanged: string;
   };
   auth: {
     login: string;

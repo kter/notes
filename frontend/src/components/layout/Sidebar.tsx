@@ -220,7 +220,10 @@ export const Sidebar = memo(function Sidebar({
 
                   {/* Action buttons - positioned absolutely to prevent layout shift */}
                   <div className={cn(
-                    "absolute right-1 top-1/2 -translate-y-1/2 hidden group-hover:flex group-focus-within:flex items-center gap-1 pl-4",
+                    // Hide with opacity, not display:none, so the buttons stay in the tab order
+                    // while focus moves between them (WebKit skips an element that is
+                    // hidden for a moment during the move).
+                    "absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-1 pl-4 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto",
                     selectedFolderId === folder.id
                       ? "bg-gradient-to-l from-primary/10 via-primary/10 to-transparent"
                       : "bg-gradient-to-l from-accent via-accent to-transparent"

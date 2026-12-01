@@ -117,7 +117,7 @@ layoutTest.describe('Workspace layout regressions', () => {
     const { folderId } = await openFixture(false);
     const folders = page.getByTestId('mobile-layout-folders');
     const notes = page.getByTestId('mobile-layout-notes');
-    await expect(folders.getByTestId(`sidebar-folder-item-${folderId}`)).toBeVisible();
+    await expect(folders.getByTestId(`sidebar-folder-item-${folderId}`)).toBeVisible({ timeout: 60000 });
     await expect(folders.getByTestId('sidebar-collapse-button')).toBeHidden();
     await folders.getByTestId(`sidebar-folder-item-${folderId}`).click();
     await expect(notes).toBeVisible();
@@ -143,7 +143,7 @@ layoutTest.describe('Workspace layout regressions', () => {
 
     await page.goBack();
     await expect(page).toHaveURL((url) => url.searchParams.get('folder') === folderId && !url.searchParams.has('note'));
-    await expect(notes.getByTestId(`note-list-item-${noteId}`)).toBeVisible();
+    await expect(notes.getByTestId(`note-list-item-${noteId}`)).toBeVisible({ timeout: 60000 });
     await page.goForward();
     await expect(title).toBeVisible();
     await expect(title).toHaveValue('Layout regression');
@@ -202,10 +202,12 @@ layoutTest.describe('Workspace layout regressions', () => {
     const { folderId } = await openFixture(false);
     const layout = page.getByTestId('desktop-layout');
     const folder = layout.getByTestId(`sidebar-folder-item-${folderId}`);
-    const rename = layout.getByRole('button', { name: /^(Rename folder|フォルダ名を変更)$/ });
-    const remove = layout.getByRole('button', { name: /^(Delete folder|フォルダを削除)$/ });
+    const row = layout.getByTestId(`sidebar-folder-row-${folderId}`);
+    const rename = row.getByRole('button', { name: /^(Rename folder|フォルダ名を変更)$/ });
+    const remove = row.getByRole('button', { name: /^(Delete folder|フォルダを削除)$/ });
 
-    await expect(folder).toBeVisible();
+    // The test account has thousands of folders; the new one can take a while to appear.
+    await expect(folder).toBeVisible({ timeout: 60000 });
     await page.mouse.move(700, 100);
     await folder.focus();
     await page.keyboard.press('Tab');

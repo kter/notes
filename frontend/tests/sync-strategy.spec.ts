@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { cleanupWorkspaceFixtures, trackWorkspaceFixtures } from './helpers/apiFixtures';
+import { isWorkspaceChangeRequest } from './helpers/workspaceSync';
 
 interface WorkspaceChangesResponse {
   applied?: Array<{ note?: { id?: string } }>;
@@ -133,13 +134,18 @@ test.describe('Sync Strategy', () => {
         console.log("Could not find Saved locally text in blur test");
     }
 
-    // Bloom! (Blur) - click somewhere else, e.g., the sidebar
+    // Blur must send the update right away instead of waiting for the 5 s debounce.
+    // Check when the request is sent, not when it returns: on the large dev test
+    // account each save response carries a multi-MB snapshot and takes several seconds.
+    const blurSyncRequest = page.waitForRequest(
+      (request) => isWorkspaceChangeRequest(request, 'note', 'update'),
+      { timeout: 4000 },
+    );
     await page.locator('body').click(); // Click on body or something neutral
-    // Or just .blur()
     await titleInput.blur();
+    await blurSyncRequest;
 
-    // Should immediately sync (show "Saved" quickly, without waiting 5s)
     const savedText = page.getByText(/Saved|保存しました/i, { exact: true }).first();
-    await expect(savedText).toBeVisible({ timeout: 10000 }); // Should be fast
+    await expect(savedText).toBeVisible({ timeout: 60000 });
   });
 });

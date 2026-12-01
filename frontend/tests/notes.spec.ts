@@ -367,7 +367,7 @@ test.describe('Notes Functionality', () => {
     // On desktop, verify text to ensure we are truly in offline/unsaved state
     // On mobile the text is hidden so we skip text verification or would need to check class/color
     if (!isMobile) {
-      await expect(statusContainer).toHaveText(/Offline|オフライン|Saved locally|ローカルに保存|Unsaved|未保存/i, { timeout: 10000 });
+      await expect(statusContainer).toHaveText(/Offline|オフライン|Saved locally|ローカルに保存|ローカル保存済み|Unsaved|未保存/i, { timeout: 10000 });
     }
 
     // 6. Go back online

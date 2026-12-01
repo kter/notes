@@ -51,6 +51,7 @@ class TestWorkspaceSnapshot:
         assert snapshot_folder["deleted_at"] is None
         assert snapshot_note["version"] == 2
         assert snapshot_note["deleted_at"] is None
+        assert snapshot_note["content"] == "Body updated"
         assert data["folders"][0]["id"] == folder_id
         assert data["notes"][0]["id"] == note_id
 
@@ -106,6 +107,7 @@ class TestWorkspaceSnapshot:
         delta = client.get("/api/workspace/snapshot", params={"since": cursor}).json()
         delta_ids = [n["id"] for n in delta["notes"]]
         assert delta_ids == [new_note_id]
+        assert delta["notes"][0]["content"] == "z"
         # Cursor advances past the new change.
         assert delta["cursor"] >= cursor
 
@@ -123,6 +125,7 @@ class TestWorkspaceSnapshot:
         delta = client.get("/api/workspace/snapshot", params={"since": cursor}).json()
         tombstone = next(n for n in delta["notes"] if n["id"] == note_id)
         assert tombstone["deleted_at"] is not None
+        assert tombstone["content"] == ""
 
     def test_snapshot_since_latest_cursor_returns_empty_delta(self, client: TestClient):
         """Requesting changes since the latest cursor yields an empty delta."""
@@ -169,3 +172,4 @@ class TestWorkspaceSnapshot:
         assert deleted_folder["version"] == 2
         assert deleted_note["deleted_at"] is not None
         assert deleted_note["version"] == 2
+        assert deleted_note["content"] == ""

@@ -27,7 +27,10 @@ class WorkspaceSnapshotUseCase:
         self.workspace_queries = WorkspaceQueryUseCases(session, user_id)
 
     def get_snapshot(
-        self, since_cursor: str | None = None
+        self,
+        since_cursor: str | None = None,
+        *,
+        include_deleted_note_content: bool = False,
     ) -> WorkspaceSnapshotResponse:
         """フォルダ・ノートのスナップショットを返す。
 
@@ -35,6 +38,8 @@ class WorkspaceSnapshotUseCase:
         エントリのみ（削除済みの tombstone を含む）を差分として返す。未指定の
         場合は全件を返す（初回ブートストラップ用）。いずれも soft delete 済みを
         含めることで、クライアントは削除も含めてローカル DB と同期できる。
+        削除済みノートの tombstone は本文を持たず、content は空文字になる。
+        include_deleted_note_content を指定すると、削除済みノートの本文も返す。
         失敗時はエラーログを記録して例外を再送出する。
         """
         try:
@@ -46,7 +51,12 @@ class WorkspaceSnapshotUseCase:
                 )
             ]
             notes = [
-                NoteRead.model_validate(note)
+                NoteRead.model_validate(
+                    note,
+                    update={"content": ""}
+                    if note.deleted_at is not None and not include_deleted_note_content
+                    else None,
+                )
                 for note in self.workspace_queries.list_all_notes(
                     include_deleted=True, updated_after=updated_after
                 )

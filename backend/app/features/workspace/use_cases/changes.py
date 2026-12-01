@@ -58,7 +58,9 @@ class WorkspaceChangesUseCase:
         )
         return WorkspaceChangesResponse(
             applied=applied,
-            snapshot=self.snapshot_use_case.get_snapshot(),
+            snapshot=self.snapshot_use_case.get_snapshot(
+                include_deleted_note_content=True
+            ),
         )
 
     def _apply_change(self, change) -> WorkspaceAppliedChange:

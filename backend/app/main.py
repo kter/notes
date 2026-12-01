@@ -13,6 +13,7 @@ from uuid import uuid4
 import sentry_sdk
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.bootstrap import RequestDatabaseInitializer, bootstrap_database_schema
@@ -64,6 +65,9 @@ app = FastAPI(
     lifespan=lifespan,
     redirect_slashes=False,
 )
+
+# リクエストログ用ミドルウェアがレスポンスをストリーム化する前に圧縮する。
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # CORSミドルウェアを設定（フロントエンドからのクロスオリジンリクエストを許可）
 app.add_middleware(

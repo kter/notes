@@ -82,6 +82,7 @@ class TestWorkspaceChanges:
         )
         assert tombstone["deleted_at"] is not None
         assert tombstone["version"] == 2
+        assert tombstone["content"] == note["content"]
 
     def test_rejects_invalid_change_shape(self, client: TestClient):
         response = client.post(

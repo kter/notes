@@ -1,9 +1,11 @@
 import { test, expect } from '@playwright/test';
 
 import {
+  cleanupWorkspaceFixtures,
   createFolderFixture,
   createNoteFixture,
   waitForWorkspaceSnapshotReady,
+  trackWorkspaceFixtures,
 } from './helpers/apiFixtures';
 
 async function prepareWorkspaceUi(page: Parameters<typeof waitForWorkspaceSnapshotReady>[0]): Promise<void> {
@@ -17,6 +19,9 @@ async function prepareWorkspaceUi(page: Parameters<typeof waitForWorkspaceSnapsh
 }
 
 test.describe('Notes Functionality', () => {
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
+
   // Authentication is handled by auth.setup.ts for all tests in projects that depend on it.
 
   test('should perform a full cycle: folder -> note -> summary -> chat', async ({ page, isMobile, browserName }) => {
@@ -46,7 +51,7 @@ test.describe('Notes Functionality', () => {
     await page.goto('/');
     console.log('[E2E] Creating fixtures');
     const createdFolder = await createFolderFixture(page, folderName);
-    await createNoteFixture(page, {
+    const createdNote = await createNoteFixture(page, {
       title: noteTitle,
       content: noteContent,
       folder_id: createdFolder.id,
@@ -67,7 +72,7 @@ test.describe('Notes Functionality', () => {
 
     const noteList = isMobile ? page.getByTestId('mobile-layout-notes') : page.getByTestId('desktop-layout');
     const layout = isMobile ? page.getByTestId('mobile-layout-editor') : page.getByTestId('desktop-layout');
-    const noteItem = noteList.locator('[data-testid^="note-list-item-"]').filter({ hasText: noteTitle }).first();
+    const noteItem = noteList.getByTestId(`note-list-item-${createdNote.id}`);
     await expect(noteItem).toBeVisible({ timeout: 30000 });
     await noteItem.click();
     await expect(layout.getByTestId('editor-title-input')).toHaveValue(noteTitle, { timeout: 30000 });
@@ -153,7 +158,7 @@ test.describe('Notes Functionality', () => {
 
     await page.goto('/');
     console.log('[E2E] Starting Search Test');
-    await createNoteFixture(page, { title: searchNoteTitle, content: searchNoteContent });
+    const createdNote = await createNoteFixture(page, { title: searchNoteTitle, content: searchNoteContent });
     await page.reload();
     await page.waitForLoadState('networkidle');
 
@@ -191,7 +196,7 @@ test.describe('Notes Functionality', () => {
 
     // First check if the note appears in the list (may take time for API sync)
     const listLayout = isMobile ? page.getByTestId('mobile-layout-notes') : page.getByTestId('desktop-layout');
-    const noteInList = listLayout.locator('[data-testid^="note-list-item-"]').filter({ hasText: searchNoteTitle }).first();
+    const noteInList = listLayout.getByTestId(`note-list-item-${createdNote.id}`);
     try {
       await expect(noteInList).toBeVisible({ timeout: 30000 });
     } catch {
@@ -214,11 +219,7 @@ test.describe('Notes Functionality', () => {
 
     // 4. Verify result contains the note
     console.log('[E2E] Verifying search results');
-    // We check if the text is visible. 
-    // We filter by `button` to ensure we are looking at the list item and not some other element.
-    // And we ensure it is visible.
-    const resultItem = listLayout.locator('[data-testid^="note-list-item-"]').filter({ hasText: searchNoteTitle }).first();
-    await expect(resultItem).toBeVisible({ timeout: 10000 });
+    await expect(noteInList).toBeVisible({ timeout: 10000 });
 
     // 5. Verify negative search
     console.log('[E2E] Negative search test');
@@ -322,7 +323,7 @@ test.describe('Notes Functionality', () => {
 
     await page.goto('/');
     console.log('[E2E] Starting Offline Sync Test');
-    await createNoteFixture(page, { title: onlineNoteTitle, content: initialContent });
+    const createdNote = await createNoteFixture(page, { title: onlineNoteTitle, content: initialContent });
     await page.reload();
     await page.waitForLoadState('networkidle');
 
@@ -334,7 +335,7 @@ test.describe('Notes Functionality', () => {
     await page.waitForTimeout(1000);
 
     const noteList = isMobile ? page.getByTestId('mobile-layout-notes') : page.getByTestId('desktop-layout');
-    const existingNoteItem = noteList.locator('[data-testid^="note-list-item-"]').filter({ hasText: onlineNoteTitle }).first();
+    const existingNoteItem = noteList.getByTestId(`note-list-item-${createdNote.id}`);
     await expect(existingNoteItem).toBeVisible({ timeout: 30000 });
     await existingNoteItem.click();
     await expect(layout.getByTestId('editor-title-input')).toHaveValue(onlineNoteTitle, { timeout: 30000 });
@@ -366,7 +367,7 @@ test.describe('Notes Functionality', () => {
     // On desktop, verify text to ensure we are truly in offline/unsaved state
     // On mobile the text is hidden so we skip text verification or would need to check class/color
     if (!isMobile) {
-      await expect(statusContainer).toHaveText(/Offline|オフライン|Saved locally|ローカルに保存|Unsaved|未保存/i, { timeout: 10000 });
+      await expect(statusContainer).toHaveText(/Offline|オフライン|Saved locally|ローカルに保存|ローカル保存済み|Unsaved|未保存/i, { timeout: 10000 });
     }
 
     // 6. Go back online
@@ -396,10 +397,10 @@ test.describe('Notes Functionality', () => {
     await sidebarRel.getByTestId('sidebar-nav-all-notes').click();
     await page.waitForTimeout(1000);
 
-    // Look for the note in the list - use text search in the list container
+    // Look for the created note after reload.
     console.log(`[E2E] Looking for note: ${onlineNoteTitle}`);
     const listLayout = isMobile ? page.getByTestId('mobile-layout-notes') : page.getByTestId('desktop-layout');
-    const noteItem = listLayout.locator('[data-testid^="note-list-item-"]').filter({ hasText: onlineNoteTitle }).first();
+    const noteItem = listLayout.getByTestId(`note-list-item-${createdNote.id}`);
 
     try {
       await expect(noteItem).toBeVisible({ timeout: 40000 });

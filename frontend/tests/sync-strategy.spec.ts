@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { deleteNoteFixture } from './helpers/apiFixtures';
+import { cleanupWorkspaceFixtures, trackWorkspaceFixtures } from './helpers/apiFixtures';
+import { isWorkspaceChangeRequest } from './helpers/workspaceSync';
 
 interface WorkspaceChangesResponse {
   applied?: Array<{ note?: { id?: string } }>;
@@ -9,7 +10,7 @@ async function createSyncedNote(
   page: Page,
   noteList: Locator,
   editorLayout: Locator,
-): Promise<{ id: string; titleInput: Locator }> {
+): Promise<Locator> {
   const createResponsePromise = page.waitForResponse((response) => {
     if (!response.url().includes('/api/workspace/changes') || response.request().method() !== 'POST') {
       return false;
@@ -45,14 +46,14 @@ async function createSyncedNote(
     timeout: 60000,
   });
 
-  return { id: noteId!, titleInput };
+  return titleInput;
 }
 
 test.describe('Sync Strategy', () => {
-  let createdNoteId: string | null = null;
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
 
   test.beforeEach(async ({ page, isMobile }) => {
-    createdNoteId = null;
     // Navigate to the app
     await page.goto('/');
 
@@ -67,16 +68,6 @@ test.describe('Sync Strategy', () => {
     await expect(addNoteButton).toBeVisible({ timeout: 30000 });
   });
 
-  test.afterEach(async ({ page }) => {
-    if (!createdNoteId) return;
-
-    try {
-      await deleteNoteFixture(page, createdNoteId);
-    } catch (error) {
-      console.warn('[sync-strategy.spec] failed to clean up note:', error);
-    }
-  });
-
   test('should save locally immediately and sync to server after delay', async ({ page, isMobile, browserName }) => {
     if (isMobile) test.skip(); // Flaky on mobile due to keyboard/viewport issues hiding status bar
     if (browserName === 'webkit') test.skip(); // Timing-based status assertions are flaky on WebKit
@@ -85,9 +76,7 @@ test.describe('Sync Strategy', () => {
     // Create a new note to test with
     const noteList = isMobile ? page.getByTestId('mobile-layout-notes') : page.getByTestId('desktop-layout');
     const editorLayout = isMobile ? page.getByTestId('mobile-layout-editor') : page.getByTestId('desktop-layout');
-    const createdNote = await createSyncedNote(page, noteList, editorLayout);
-    createdNoteId = createdNote.id;
-    const { titleInput } = createdNote;
+    const titleInput = await createSyncedNote(page, noteList, editorLayout);
 
     // Type in title
     await titleInput.fill('Sync Test Note');
@@ -129,9 +118,7 @@ test.describe('Sync Strategy', () => {
     // Create new note
     const noteList = isMobile ? page.getByTestId('mobile-layout-notes') : page.getByTestId('desktop-layout');
     const editorLayout = isMobile ? page.getByTestId('mobile-layout-editor') : page.getByTestId('desktop-layout');
-    const createdNote = await createSyncedNote(page, noteList, editorLayout);
-    createdNoteId = createdNote.id;
-    const { titleInput } = createdNote;
+    const titleInput = await createSyncedNote(page, noteList, editorLayout);
 
     // Type something
     await titleInput.fill('Blur Test');
@@ -147,13 +134,18 @@ test.describe('Sync Strategy', () => {
         console.log("Could not find Saved locally text in blur test");
     }
 
-    // Bloom! (Blur) - click somewhere else, e.g., the sidebar
+    // Blur must send the update right away instead of waiting for the 5 s debounce.
+    // Check when the request is sent, not when it returns: on the large dev test
+    // account each save response carries a multi-MB snapshot and takes several seconds.
+    const blurSyncRequest = page.waitForRequest(
+      (request) => isWorkspaceChangeRequest(request, 'note', 'update'),
+      { timeout: 4000 },
+    );
     await page.locator('body').click(); // Click on body or something neutral
-    // Or just .blur()
     await titleInput.blur();
+    await blurSyncRequest;
 
-    // Should immediately sync (show "Saved" quickly, without waiting 5s)
     const savedText = page.getByText(/Saved|保存しました/i, { exact: true }).first();
-    await expect(savedText).toBeVisible({ timeout: 10000 }); // Should be fast
+    await expect(savedText).toBeVisible({ timeout: 60000 });
   });
 });

@@ -1,9 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
 
 import {
+  cleanupWorkspaceFixtures,
   createFolderFixture,
   createNoteFixture,
   waitForWorkspaceSnapshotReady,
+  trackWorkspaceFixtures,
 } from './helpers/apiFixtures';
 
 async function prepareWorkspaceUi(page: Page): Promise<void> {
@@ -26,6 +28,9 @@ async function expectVisibleWithReload(page: Page, locator: ReturnType<Page['loc
 }
 
 test.describe('Sharing Functionality', () => {
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
+
   test('should perform full share cycle', async ({ page, context, isMobile }) => {
     test.setTimeout(90000);
 
@@ -36,7 +41,7 @@ test.describe('Sharing Functionality', () => {
     await page.goto('/');
     console.log('[Share E2E] Starting share test');
     const createdFolder = await createFolderFixture(page, folderName);
-    await createNoteFixture(page, {
+    const createdNote = await createNoteFixture(page, {
       title: noteTitle,
       content: noteContent,
       folder_id: createdFolder.id,
@@ -51,7 +56,7 @@ test.describe('Sharing Functionality', () => {
     await folderButton.click();
 
     const noteList = isMobile ? page.getByTestId('mobile-layout-notes') : page.getByTestId('desktop-layout');
-    const existingNoteItem = noteList.locator('[data-testid^="note-list-item-"]').filter({ hasText: noteTitle }).first();
+    const existingNoteItem = noteList.getByTestId(`note-list-item-${createdNote.id}`);
     await expect(existingNoteItem).toBeVisible({ timeout: 30000 });
     await existingNoteItem.click();
     console.log('[Share E2E] Note ready');

@@ -13,7 +13,6 @@ on:
       - '.github/workflows/e2e.yml'
       - 'frontend/**'
       - 'Makefile'
-      - 'README.md'
   push:
     branches:
       - main
@@ -21,7 +20,6 @@ on:
       - '.github/workflows/e2e.yml'
       - 'frontend/**'
       - 'Makefile'
-      - 'README.md'
   workflow_dispatch:
     inputs:
       target_env:

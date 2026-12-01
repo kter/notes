@@ -7,11 +7,11 @@ import {
 } from "@playwright/test";
 
 import {
+  cleanupWorkspaceFixtures,
   createFolderFixture,
   createNoteFixture,
-  deleteFolderFixture,
-  deleteNoteFixture,
   getNoteFixture,
+  trackWorkspaceFixtures,
   waitForNoteContentFixture,
   waitForWorkspaceSnapshotReady,
 } from "./helpers/apiFixtures";
@@ -28,18 +28,6 @@ const SNAPSHOT_WARMUP_OPTIONS = {
   delayMs: 5000,
   timeoutMs: 30000,
 };
-
-type CleanupState = {
-  folderIds: Set<string>;
-  noteIds: Set<string>;
-};
-
-function createCleanupState(): CleanupState {
-  return {
-    folderIds: new Set<string>(),
-    noteIds: new Set<string>(),
-  };
-}
 
 async function getSnapshotFailureDetails(response: Response): Promise<string> {
   const body = await response.text().catch(() => "");
@@ -133,15 +121,8 @@ async function expectVisibleSyncStatus(layout: Locator): Promise<void> {
 test.describe("Golden Path: Note Lifecycle", () => {
   test.skip(({ isMobile }) => isMobile, "Desktop-only golden-path tests");
 
-  let cleanupState: CleanupState = createCleanupState();
-
-  const trackFolder = (folderId: string) =>
-    cleanupState.folderIds.add(folderId);
-  const trackNote = (noteId: string) => cleanupState.noteIds.add(noteId);
-  const markFolderDeleted = (folderId: string) =>
-    cleanupState.folderIds.delete(folderId);
-  const markNoteDeleted = (noteId: string) =>
-    cleanupState.noteIds.delete(noteId);
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
 
   test.beforeAll(async ({ browser, baseURL }) => {
     test.setTimeout(120000);
@@ -157,36 +138,6 @@ test.describe("Golden Path: Note Lifecycle", () => {
       await waitForWorkspaceSnapshotReady(page, SNAPSHOT_WARMUP_OPTIONS);
     } finally {
       await context.close();
-    }
-  });
-
-  test.beforeEach(async () => {
-    cleanupState = createCleanupState();
-  });
-
-  test.afterEach(async ({ page }) => {
-    if (page.isClosed()) {
-      return;
-    }
-
-    for (const noteId of cleanupState.noteIds) {
-      try {
-        await deleteNoteFixture(page, noteId);
-      } catch (error) {
-        console.log(
-          `[Golden Path] Cleanup note ${noteId} failed: ${String(error)}`,
-        );
-      }
-    }
-
-    for (const folderId of cleanupState.folderIds) {
-      try {
-        await deleteFolderFixture(page, folderId);
-      } catch (error) {
-        console.log(
-          `[Golden Path] Cleanup folder ${folderId} failed: ${String(error)}`,
-        );
-      }
     }
   });
 
@@ -207,7 +158,6 @@ test.describe("Golden Path: Note Lifecycle", () => {
       title: noteTitle,
       content: noteContent,
     });
-    trackNote(note.id);
 
     await prepareWorkspaceUi(page);
 
@@ -280,7 +230,6 @@ test.describe("Golden Path: Note Lifecycle", () => {
     await deleteButton.click();
     await page.getByRole("button", { name: /Confirm|確認/ }).click();
     await deleteResponse;
-    markNoteDeleted(note.id);
 
     await expect(noteItem).not.toBeVisible({ timeout: 15000 });
   });
@@ -297,7 +246,6 @@ test.describe("Golden Path: Note Lifecycle", () => {
 
     await page.goto("/");
     const folder = await createFolderFixture(page, folderName);
-    trackFolder(folder.id);
 
     await prepareWorkspaceUi(page);
 
@@ -349,7 +297,6 @@ test.describe("Golden Path: Note Lifecycle", () => {
     await deleteButton.click();
     await page.getByRole("button", { name: /Confirm|確認/ }).click();
     await deleteResponse;
-    markFolderDeleted(folder.id);
 
     await expect(folderItem).not.toBeVisible({ timeout: 15000 });
   });
@@ -367,14 +314,11 @@ test.describe("Golden Path: Note Lifecycle", () => {
     await page.goto("/");
     const folderA = await createFolderFixture(page, folderAName);
     const folderB = await createFolderFixture(page, folderBName);
-    const note = await createNoteFixture(page, {
+    await createNoteFixture(page, {
       title: noteTitle,
       content: noteContent,
       folder_id: folderA.id,
     });
-    trackFolder(folderA.id);
-    trackFolder(folderB.id);
-    trackNote(note.id);
 
     await prepareWorkspaceUi(page);
 
@@ -443,11 +387,10 @@ test.describe("Golden Path: Note Lifecycle", () => {
       "# Export Me\n\nThis note should be downloadable as Markdown.";
 
     await page.goto("/");
-    const note = await createNoteFixture(page, {
+    await createNoteFixture(page, {
       title: noteTitle,
       content: noteContent,
     });
-    trackNote(note.id);
 
     await prepareWorkspaceUi(page);
 
@@ -517,7 +460,6 @@ test.describe("Golden Path: Note Lifecycle", () => {
     const createdFolderId = await createFolderResponse.then((response) =>
       getAppliedEntityId(response, "folder", "create"),
     );
-    trackFolder(createdFolderId);
 
     const folderItem = layout.getByTestId(
       `sidebar-folder-item-${createdFolderId}`,
@@ -539,7 +481,6 @@ test.describe("Golden Path: Note Lifecycle", () => {
     const createdNoteId = await createNoteResponse.then((response) =>
       getAppliedEntityId(response, "note", "create"),
     );
-    trackNote(createdNoteId);
 
     const titleInput = layout.getByTestId("editor-title-input");
     await expect(titleInput).toBeVisible({ timeout: 30000 });
@@ -593,8 +534,6 @@ test.describe("Golden Path: Note Lifecycle", () => {
     await deleteFolderButton.click();
     await page.getByRole("button", { name: /Confirm|確認/ }).click();
     await deleteFolderResponse;
-    markFolderDeleted(createdFolderId);
-    markNoteDeleted(createdNoteId);
 
     await expect(folderItem).not.toBeVisible({ timeout: 30000 });
   });

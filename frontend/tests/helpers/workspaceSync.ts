@@ -68,10 +68,15 @@ export async function getAppliedEntityId(
   entity: WorkspaceEntityType,
   operation: WorkspaceOperationType
 ): Promise<string> {
-  const body = await response.json() as WorkspaceChangesResponseBody;
-  const applied = body.applied?.find(change => change.entity === entity && change.operation === operation);
+  const changes = await getAppliedWorkspaceChanges(response);
+  const applied = changes.find(change => change.entity === entity && change.operation === operation);
   if (!applied) {
     throw new Error(`Workspace change response missing applied ${entity}:${operation}`);
   }
   return applied.entity_id;
+}
+
+export async function getAppliedWorkspaceChanges(response: Response): Promise<WorkspaceAppliedChange[]> {
+  const body = await response.json() as WorkspaceChangesResponseBody;
+  return body.applied ?? [];
 }

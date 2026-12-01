@@ -1,9 +1,10 @@
 import { test, expect } from '@playwright/test';
 
 import {
+  cleanupWorkspaceFixtures,
   createNoteFixture,
-  deleteNoteFixture,
   waitForWorkspaceSnapshotReady,
+  trackWorkspaceFixtures,
 } from '../helpers/apiFixtures';
 
 const SNAPSHOT_WARMUP = { attempts: 12, delayMs: 5000, timeoutMs: 30000 };
@@ -41,6 +42,9 @@ async function dropFileOnEditor(
 }
 
 test.describe('Regression: Image Upload (disk-quota fix)', () => {
+  test.beforeEach(trackWorkspaceFixtures);
+  test.afterEach(cleanupWorkspaceFixtures);
+
   test.skip(({ isMobile }) => isMobile, 'Image upload via drag-drop is desktop-only');
 
   test('should upload image and insert markdown link into editor', async ({ page, browserName }) => {
@@ -49,7 +53,7 @@ test.describe('Regression: Image Upload (disk-quota fix)', () => {
 
     const noteTitle = `regression-img-upload-${Date.now()}`;
     await page.goto('/');
-    const note = await createNoteFixture(page, { title: noteTitle, content: '' });
+    await createNoteFixture(page, { title: noteTitle, content: '' });
 
     await waitForWorkspaceSnapshotReady(page, SNAPSHOT_WARMUP);
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -90,8 +94,6 @@ test.describe('Regression: Image Upload (disk-quota fix)', () => {
       (e) => /QuotaExceeded|disk quota|storage/i.test(e)
     );
     expect(quotaErrors, 'No disk-quota errors should occur during image upload').toHaveLength(0);
-
-    await deleteNoteFixture(page, note.id);
   });
 
   test('should reject files over 10 MB with an error message', async ({ page, browserName }) => {
@@ -100,7 +102,7 @@ test.describe('Regression: Image Upload (disk-quota fix)', () => {
 
     const noteTitle = `regression-img-toolarge-${Date.now()}`;
     await page.goto('/');
-    const note = await createNoteFixture(page, { title: noteTitle, content: '' });
+    await createNoteFixture(page, { title: noteTitle, content: '' });
 
     await waitForWorkspaceSnapshotReady(page, SNAPSHOT_WARMUP);
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -138,7 +140,5 @@ test.describe('Regression: Image Upload (disk-quota fix)', () => {
     // Editor content should not contain any placeholder or image link
     const text = await contentInput.innerText();
     expect(text).not.toContain('![');
-
-    await deleteNoteFixture(page, note.id);
   });
 });

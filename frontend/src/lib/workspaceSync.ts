@@ -11,7 +11,7 @@
  *
  * 呼び出し関係: syncQueue、useNoteSyncEngine から使用される。
  */
-import { notesDB } from "@/lib/indexedDB";
+import { notesDB, type PendingChange } from "@/lib/indexedDB";
 import { forgetNoteLocally } from "@/lib/sync/forgetNote";
 import type { Folder, Note, WorkspaceAppliedChange, WorkspaceSnapshotResponse } from "@/types";
 
@@ -20,6 +20,7 @@ const WORKSPACE_DEVICE_ID_STORAGE_KEY = "notes-workspace-device-id";
 
 interface SnapshotSyncOptions {
   onSnapshotSynced: (snapshot: WorkspaceSnapshotResponse) => void;
+  isNoteDirty?: (id: string) => boolean;
 }
 
 /**
@@ -63,13 +64,62 @@ export function getActiveNotes(snapshot: WorkspaceSnapshotResponse): Note[] {
   return snapshot.notes.filter((note) => !isDeletedEntity(note)).map(withSnippet);
 }
 
+/** Keep optimistic values for queued changes when a server snapshot arrives. */
+export async function preservePendingWorkspaceChanges(
+  snapshot: WorkspaceSnapshotResponse,
+  changes: PendingChange[]
+): Promise<WorkspaceSnapshotResponse> {
+  if (changes.length === 0) return snapshot;
+
+  async function overlay<T extends Note | Folder>(
+    entities: T[],
+    pending: PendingChange[],
+    getLocal: (id: string) => Promise<T | undefined>,
+  ): Promise<T[]> {
+    const byId = new Map(entities.map((entity) => [entity.id, entity]));
+    for (const change of pending) {
+      const existing = byId.get(change.entityId);
+      if (change.type === "delete") {
+        if (existing) byId.set(change.entityId, { ...existing, deleted_at: snapshot.server_time });
+        continue;
+      }
+
+      const base = await getLocal(change.entityId) ?? existing;
+      if (base) byId.set(change.entityId, { ...base, ...change.data, version: existing?.version ?? base.version, deleted_at: null });
+    }
+    return [...byId.values()];
+  }
+
+  const pendingNotes = changes.filter((change) => change.entityType === "note");
+  const pendingFolders = changes.filter((change) => change.entityType === "folder");
+  const localFolders = pendingFolders.length ? await notesDB.getAllFolders() : [];
+  const [notes, folders] = await Promise.all([
+    overlay(snapshot.notes, pendingNotes, (id) => notesDB.getNote(id)),
+    overlay(snapshot.folders, pendingFolders, async (id) => localFolders.find((folder) => folder.id === id)),
+  ]);
+  return { ...snapshot, notes, folders };
+}
+
+/** Overlay edits made while a sync request was in flight. */
+export function preserveNoteDrafts(
+  snapshot: WorkspaceSnapshotResponse,
+  drafts: ReadonlyMap<string, Partial<Note>>,
+): WorkspaceSnapshotResponse {
+  if (!drafts.size) return snapshot;
+  return {
+    ...snapshot,
+    notes: snapshot.notes.map((note) => ({ ...note, ...drafts.get(note.id) })),
+  };
+}
+
 /**
  * 適用済み変更に含まれるエンティティのみを IndexedDB に差分反映する。
  * 全件保存より高速で、ノート編集のたびに呼ばれる増分同期処理に使用する。
  */
 export async function persistWorkspaceSnapshotIncremental(
   snapshot: WorkspaceSnapshotResponse,
-  appliedChanges: WorkspaceAppliedChange[]
+  appliedChanges: WorkspaceAppliedChange[],
+  settledUpdateIds?: ReadonlySet<string>,
 ): Promise<void> {
   const appliedNoteIds = new Set(
     appliedChanges.filter((c) => c.entity === "note").map((c) => c.entity_id)
@@ -87,7 +137,9 @@ export async function persistWorkspaceSnapshotIncremental(
       if (!note) return Promise.resolve();
       return isDeletedEntity(note)
         ? forgetNoteLocally(id)
-        : notesDB.saveNote(withSnippet(note));
+        : settledUpdateIds
+          ? notesDB.saveNotes([withSnippet(note)], settledUpdateIds)
+          : notesDB.saveNote(withSnippet(note));
     }),
     ...[...appliedFolderIds].map((id) => {
       const folder = foldersById.get(id);
@@ -107,20 +159,24 @@ export async function persistWorkspaceSnapshotIncremental(
  * オフライン復帰後の全量同期や初回ロード時に使用する。
  */
 export async function persistWorkspaceSnapshot(
-  snapshot: WorkspaceSnapshotResponse
+  snapshot: WorkspaceSnapshotResponse,
+  isNoteDirty: (id: string) => boolean = () => false,
+  settledUpdateIds?: ReadonlySet<string>,
 ): Promise<void> {
   const activeFolders = getActiveFolders(snapshot);
   const activeNotes = getActiveNotes(snapshot);
 
   await notesDB.saveFolders(activeFolders);
-  await notesDB.saveNotes(activeNotes);
+  const notesToSave = activeNotes.filter((note) => !isNoteDirty(note.id));
+  if (settledUpdateIds) await notesDB.saveNotes(notesToSave, settledUpdateIds);
+  else await notesDB.saveNotes(notesToSave);
 
   await Promise.all([
     ...snapshot.folders
       .filter(isDeletedEntity)
       .map((folder) => notesDB.deleteFolder(folder.id)),
     ...snapshot.notes
-      .filter(isDeletedEntity)
+      .filter((note) => isDeletedEntity(note) && !isNoteDirty(note.id))
       .map((note) => forgetNoteLocally(note.id)),
   ]);
 
@@ -184,7 +240,7 @@ export async function refreshWorkspaceSnapshot(apiClient: {
   getWorkspaceSnapshot: () => Promise<WorkspaceSnapshotResponse>;
 }, options: SnapshotSyncOptions): Promise<WorkspaceSnapshotResponse> {
   const snapshot = await apiClient.getWorkspaceSnapshot();
-  await persistWorkspaceSnapshot(snapshot);
+  await persistWorkspaceSnapshot(snapshot, options.isNoteDirty);
   options.onSnapshotSynced(snapshot);
   return snapshot;
 }

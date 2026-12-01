@@ -39,16 +39,11 @@ export function useWorkspaceState(isAuthenticated: boolean) {
     notes,
     setNotes,
     isLoading: isDataLoading,
+    isRefreshing,
+    hasLoadError,
+    retryLoad,
     applySnapshot,
   } = useWorkspaceSnapshotState(isAuthenticated);
-
-  // オフライン同期層: スナップショット再適用・同期ステータス
-  const {
-    isOnline,
-    syncStatus: offlineSyncStatus,
-    lastErrorMessage: offlineSyncErrorMessage,
-    pendingChangesCount,
-  } = useOfflineSync({ onSnapshotSynced: applySnapshot });
 
   // UI 層: パネル開閉・モバイルビュー
   const ui = useWorkspaceUIState();
@@ -75,13 +70,27 @@ export function useWorkspaceState(isAuthenticated: boolean) {
     handleUpdateNote,
     handleDeleteNote,
     triggerServerSync,
+    onQueueSyncCompleted,
     savedHashes,
   } = useNoteSyncEngine({
+    notes,
     setNotes,
     selectedFolderId: nav.selectedFolderId,
     selectedNoteId: nav.selectedNoteId,
     setSelectedNoteId: nav.handleSelectNote,
     onSnapshotSynced: applySnapshot,
+  });
+
+  // オフライン同期は初回のスナップショット反映後に開始する。
+  const {
+    isOnline,
+    syncStatus: offlineSyncStatus,
+    lastErrorMessage: offlineSyncErrorMessage,
+    pendingChangesCount,
+  } = useOfflineSync({
+    onSnapshotSynced: applySnapshot,
+    onSyncCompleted: onQueueSyncCompleted,
+    enabled: isAuthenticated && !isRefreshing,
   });
 
   const editorSelectionRef = useRef<{ noteId: string | null; selection: EditorSelection } | null>(null);
@@ -139,7 +148,17 @@ export function useWorkspaceState(isAuthenticated: boolean) {
     folders,
     notes,
     isDataLoading,
-    syncStatus,
+    hasLoadError,
+    retryLoad,
+    syncStatus: offlineSyncStatus === "syncing"
+      ? { ...syncStatus, remote: "syncing" as const, isSaving: true }
+      : pendingChangesCount > 0 && syncStatus.remote === "synced"
+        ? {
+            ...syncStatus,
+            remote: offlineSyncStatus === "error" ? "failed" as const : "unsynced" as const,
+            lastError: offlineSyncErrorMessage ?? undefined,
+          }
+        : syncStatus,
     savedHashes,
     isOnline,
     offlineSyncStatus,

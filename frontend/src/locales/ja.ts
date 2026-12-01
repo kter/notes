@@ -145,7 +145,7 @@ export const ja = {
     summarizeNote: "ノートを要約",
     toggleChat: "チャットを切り替え",
     exportNote: "ノートをエクスポート",
-    moveToFolder: "ノートをフォルダーに移動",
+    moveToFolder: "ノートをフォルダに移動",
     printPreview: "プレビューを印刷",
     share: "共有",
     shareNote: "ノートを共有",
@@ -289,6 +289,7 @@ export const ja = {
 
   // Sync status
   sync: {
+    workspaceLoadFailed: "ワークスペースを読み込めませんでした。",
     online: "オンライン",
     offline: "オフライン",
     syncing: "同期中...",
@@ -643,6 +644,7 @@ export type TranslationKeys = {
     viewChat: string;
   };
   sync: {
+    workspaceLoadFailed: string;
     online: string;
     offline: string;
     syncing: string;

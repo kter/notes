@@ -53,6 +53,9 @@ export class ApiError extends Error {
   }
 }
 
+const DEFAULT_TIMEOUT_MS = 30_000;
+const SNAPSHOT_TIMEOUT_MS = 120_000;
+
 /**
  * 認証トークンを保持し、バックエンドの各 REST エンドポイントを呼び出すクラス。
  * 外部から直接 new せず createApiClient ファクトリ経由で生成する。
@@ -79,6 +82,7 @@ class ApiClient {
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       ...options,
       headers,
+      signal: options.signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
 
     if (!response.ok) {
@@ -116,8 +120,11 @@ class ApiClient {
     const query = sinceCursor
       ? `?since=${encodeURIComponent(sinceCursor)}`
       : "";
+    // A full snapshot of a large workspace is several MB and can take well over
+    // the default 30 s on a cold start, so it gets a longer timeout.
     return this.request<WorkspaceSnapshotResponse>(
-      `/api/workspace/snapshot${query}`
+      `/api/workspace/snapshot${query}`,
+      { signal: AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS) }
     );
   }
 

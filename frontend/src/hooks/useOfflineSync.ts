@@ -24,6 +24,8 @@ const NOOP_SNAPSHOT_SYNC: (snapshot: WorkspaceSnapshotResponse) => void = () => 
 
 interface UseOfflineSyncOptions {
   onSnapshotSynced?: (snapshot: WorkspaceSnapshotResponse) => void;
+  onSyncCompleted?: (snapshot: WorkspaceSnapshotResponse) => void;
+  enabled?: boolean;
 }
 
 interface UseOfflineSyncReturn {
@@ -44,27 +46,33 @@ export function useOfflineSync(
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
   const [lastErrorMessage, setLastErrorMessage] = useState<string | null>(null);
   const [pendingChangesCount, setPendingChangesCount] = useState(0);
+  const [hasCheckedPendingCount, setHasCheckedPendingCount] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<Date | null>(null);
   const { getApi } = useApi();
   const { sessionExpired, notifySessionExpired } = useAuth();
   const { t } = useTranslation();
   const syncInProgressRef = useRef(false);
   const onSnapshotSynced = options.onSnapshotSynced ?? NOOP_SNAPSHOT_SYNC;
+  const onSyncCompleted = options.onSyncCompleted;
+  const enabled = options.enabled ?? true;
 
   // Update pending changes count
   const updatePendingCount = useCallback(async () => {
     try {
       const count = await syncQueue.getPendingCount();
       setPendingChangesCount(count);
+      return count;
     } catch (error) {
       logger.error("Failed to get pending count", error);
+    } finally {
+      setHasCheckedPendingCount(true);
     }
   }, []);
 
   // Sync function
   const performSync = useCallback(async () => {
     // セッション失効中はキュー処理をスキップする。再ログイン後に通常フローで再開される。
-    if (syncInProgressRef.current || !navigator.onLine || sessionExpired) {
+    if (!enabled || syncInProgressRef.current || !navigator.onLine || sessionExpired) {
       return;
     }
 
@@ -74,8 +82,10 @@ export function useOfflineSync(
     try {
       const apiClient = await getApi();
       const result = await syncQueue.processQueue(apiClient, { onSnapshotSynced });
+      const remainingCount = await updatePendingCount();
 
       if (result.success) {
+        if (result.snapshot && remainingCount === 0) onSyncCompleted?.(result.snapshot);
         setSyncStatus("idle");
         setLastErrorMessage(null);
         setLastSyncTime(new Date());
@@ -86,13 +96,12 @@ export function useOfflineSync(
         setSyncStatus("error");
         setLastErrorMessage(t("sync.sessionExpired"));
         notifySessionExpired();
-      } else if (result.failedCount > 0) {
+      } else {
         setSyncStatus("error");
         setLastErrorMessage(t("sync.serverSyncFailed"));
         logger.warn("Sync errors", { errors: result.errors });
       }
 
-      await updatePendingCount();
     } catch (error) {
       logger.error("Sync failed", error);
       setSyncStatus("error");
@@ -100,7 +109,7 @@ export function useOfflineSync(
     } finally {
       syncInProgressRef.current = false;
     }
-  }, [getApi, notifySessionExpired, onSnapshotSynced, sessionExpired, t, updatePendingCount]);
+  }, [enabled, getApi, notifySessionExpired, onSnapshotSynced, onSyncCompleted, sessionExpired, t, updatePendingCount]);
 
   // Force sync exposed to consumers
   const forceSync = useCallback(async () => {
@@ -139,14 +148,18 @@ export function useOfflineSync(
       logger.error("Failed to initialize IndexedDB", error);
     });
 
-    // Initial pending count
-    updatePendingCount();
+    // Drain persisted edits on an online start and when authentication is restored.
+    let active = true;
+    void updatePendingCount().then((count) => {
+      if (active && count && navigator.onLine && !sessionExpired) void performSync();
+    });
 
     return () => {
+      active = false;
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
     };
-  }, [performSync, updatePendingCount]);
+  }, [performSync, sessionExpired, updatePendingCount]);
 
   // Periodically update pending count
   useEffect(() => {
@@ -156,7 +169,7 @@ export function useOfflineSync(
 
   return {
     isOnline,
-    syncStatus,
+    syncStatus: isOnline && !hasCheckedPendingCount ? "syncing" : syncStatus,
     lastErrorMessage,
     pendingChangesCount,
     forceSync,

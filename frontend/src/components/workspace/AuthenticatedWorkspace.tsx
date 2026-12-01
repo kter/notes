@@ -19,6 +19,7 @@ import {
   ThreeColumnLayout,
 } from "@/components/layout";
 import { SyncStatusIndicator } from "@/components/ui/SyncStatusIndicator";
+import { Button } from "@/components/ui/button";
 import { SessionExpiredBanner } from "@/components/ui/SessionExpiredBanner";
 import { WorkspaceSidebarFooter } from "@/components/workspace/WorkspaceSidebarFooter";
 import { useTranslation } from "@/hooks";
@@ -47,6 +48,15 @@ export function AuthenticatedWorkspace({
     return (
       <div className="h-screen flex items-center justify-center bg-background">
         <div className="text-muted-foreground">{t("common.loading")}</div>
+      </div>
+    );
+  }
+
+  if (workspace.hasLoadError) {
+    return (
+      <div className="h-screen flex flex-col items-center justify-center gap-4 bg-background">
+        <p role="alert">{t("sync.workspaceLoadFailed")}</p>
+        <Button onClick={workspace.retryLoad}>{t("common.retry")}</Button>
       </div>
     );
   }

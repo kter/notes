@@ -12,7 +12,6 @@ function renderPreview(content: string) {
   return render(
     <EditorMarkdownPreview
       deferredContent={content}
-      markdownComponents={{}}
       previewContainerRef={createRef<HTMLDivElement>()}
       onPreviewScroll={undefined}
       isDesktopViewport={true}
@@ -122,14 +121,14 @@ describe("EditorMarkdownPreview — markdown rendering", () => {
     expect(link?.getAttribute("href")).toBe("https://example.com");
   });
 
-  it("annotates task list lines with data-source-line for checkbox toggling", () => {
-    // remarkSourceLine が data-source-line を注入する — EditorPanel の
-    // checkbox onChange はこの属性で対象行を特定するため、欠落すると壊れる
-    const { container } = renderPreview("intro\n\n- [ ] todo on line 3");
+  it("annotates the source line and the exact task marker offset", () => {
+    const source = "intro\n\n> 1) [ ] todo on line 3";
+    const { container } = renderPreview(source);
     const checkbox = container.querySelector('input[type="checkbox"]');
     expect(checkbox).toBeTruthy();
     const annotated = checkbox?.closest("[data-source-line]");
     expect(annotated?.getAttribute("data-source-line")).toBe("3");
+    expect(annotated).toHaveAttribute("data-task-marker-offset", String(source.indexOf("[") + 1));
   });
 
   it("renders the placeholder in italics when content is empty", () => {

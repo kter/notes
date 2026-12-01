@@ -142,10 +142,12 @@ export const ja = {
     summarizeNote: "ノートを要約",
     toggleChat: "チャットを切り替え",
     exportNote: "ノートをエクスポート",
+    moveToFolder: "ノートをフォルダーに移動",
     printPreview: "プレビューを印刷",
     share: "共有",
     shareNote: "ノートを共有",
     uploading: "アップロード中...",
+    imageUploadFailed: "画像をアップロードできませんでした。もう一度ドロップするか、貼り付けてください。",
     fullscreen: "フルスクリーン",
     exitFullscreen: "フルスクリーン終了",
     imageTooLarge: "画像が大きすぎます。10MB未満の画像を使用してください。",
@@ -450,10 +452,12 @@ export type TranslationKeys = {
     summarizeNote: string;
     toggleChat: string;
     exportNote: string;
+    moveToFolder: string;
     printPreview: string;
     share: string;
     shareNote: string;
     uploading: string;
+    imageUploadFailed: string;
     fullscreen: string;
     exitFullscreen: string;
     imageTooLarge: string;

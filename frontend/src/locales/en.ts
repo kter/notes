@@ -142,10 +142,12 @@ export const en = {
     summarizeNote: "Summarize note",
     toggleChat: "Toggle chat",
     exportNote: "Export note",
+    moveToFolder: "Move note to folder",
     printPreview: "Print preview",
     share: "Share",
     shareNote: "Share note",
     uploading: "Uploading...",
+    imageUploadFailed: "Image upload failed. Drop or paste the image again to retry.",
     fullscreen: "Fullscreen",
     exitFullscreen: "Exit Fullscreen",
     imageTooLarge: "Image is too large. Please use an image under 10MB.",
@@ -452,10 +454,12 @@ export type TranslationKeys = {
     summarizeNote: string;
     toggleChat: string;
     exportNote: string;
+    moveToFolder: string;
     printPreview: string;
     share: string;
     shareNote: string;
     uploading: string;
+    imageUploadFailed: string;
     fullscreen: string;
     exitFullscreen: string;
     imageTooLarge: string;

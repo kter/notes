@@ -11,7 +11,8 @@ import type { Node } from 'unist';
  * 呼び出し関係: Markdown レンダラーの unified/remark パイプラインから使用される。
  */
 export function remarkSourceLine() {
-  return (tree: Node) => {
+  return (tree: Node, file: { toString(): string }) => {
+    const source = file.toString();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     visit(tree, (node: any) => {
       // root ノードはスキップし、それ以外の全ノードを対象にする
@@ -22,6 +23,14 @@ export function remarkSourceLine() {
         node.data.hProperties = node.data.hProperties || {};
         // ノードの開始行番号を HTML 属性として埋め込む
         node.data.hProperties['data-source-line'] = node.position.start.line;
+
+        if (node.type === 'listItem' && typeof node.checked === 'boolean') {
+          // GFM only sets checked when the first bracket in this list item starts a task marker.
+          const marker = source.indexOf('[', node.position.start.offset);
+          if (marker !== -1 && marker < node.position.end.offset) {
+            node.data.hProperties['data-task-marker-offset'] = marker + 1;
+          }
+        }
       }
     });
   };

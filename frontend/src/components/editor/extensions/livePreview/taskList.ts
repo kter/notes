@@ -3,8 +3,7 @@
  * CM6 チェックボックスウィジェットデコレーションを生成する。
  *
  * TaskMarker ノード（[ ] または [x] または [X]）を検出し、
- * クリックで toggleMarkdownCheckbox を呼び出すインタラクティブな
- * <input type="checkbox"> ウィジェットに置換する。
+ * ソースの該当位置を更新する <input type="checkbox"> に置換する。
  *
  * 主なエクスポート:
  * - buildTaskDecorations: EditorState と EditorView から Range<Decoration>[] を返す
@@ -14,22 +13,6 @@
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { Range, EditorState } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
-import { toggleMarkdownCheckbox } from "@/lib/markdownCheckboxToggle";
-
-/**
- * チェックボックスの変更イベントを処理する。
- * toggleMarkdownCheckbox でドキュメントを更新し、dispatch する。
- */
-function handleTaskCheckboxChange(view: EditorView, markerFrom: number): void {
-  const doc = view.state.doc.toString();
-  const lineNumber = view.state.doc.lineAt(markerFrom).number; // 1-based
-  const result = toggleMarkdownCheckbox(doc, lineNumber);
-  if (result !== doc) {
-    view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: result },
-    });
-  }
-}
 
 /**
  * タスクチェックボックス（[ ] / [x]）を <input type="checkbox"> に置換するウィジェット。
@@ -54,11 +37,7 @@ export class TaskCheckboxWidget extends WidgetType {
     const input = document.createElement("input");
     input.type = "checkbox";
     input.className = "cm-md-task-checkbox";
-    input.checked = this.checked;
-    const markerFrom = this.markerFrom;
-    input.addEventListener("change", () => {
-      handleTaskCheckboxChange(view, markerFrom);
-    });
+    this.updateDOM(input, view);
     return input;
   }
 
@@ -71,15 +50,13 @@ export class TaskCheckboxWidget extends WidgetType {
   updateDOM(dom: HTMLElement, view: EditorView): boolean {
     const input = dom as HTMLInputElement;
     input.checked = this.checked;
-    // 古いイベントリスナーを除去して再登録
     const markerFrom = this.markerFrom;
-    const newListener = () => {
-      handleTaskCheckboxChange(view, markerFrom);
+    input.onchange = () => {
+      const marker = view.state.sliceDoc(markerFrom, markerFrom + 3);
+      const insert = input.checked ? "x" : " ";
+      if (!/^\[[\t xX]\]$/.test(marker) || marker[1] === insert) return;
+      view.dispatch({ changes: { from: markerFrom + 1, to: markerFrom + 2, insert } });
     };
-    // cloneNode でイベントリスナーを除去してから置き換えるのが確実だが、
-    // ここでは単純に checked を更新し新しいリスナーを付与する
-    // （前のリスナーは旧クロージャを参照するため影響は最小限）
-    input.addEventListener("change", newListener);
     return true;
   }
 }

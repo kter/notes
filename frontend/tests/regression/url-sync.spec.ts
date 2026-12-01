@@ -88,7 +88,7 @@ test.describe('Regression: URL State Sync (#82)', () => {
     await deleteFolderFixture(page, folder.id);
   });
 
-  test('should clear note param when switching to a different folder', async ({ page }) => {
+  test('should keep the note in All Notes and its own folder, then clear it in a different folder (#194)', async ({ page }) => {
     test.setTimeout(120000);
 
     const folderAName = `regression-url-folderA-${Date.now()}`;
@@ -119,12 +119,22 @@ test.describe('Regression: URL State Sync (#82)', () => {
     await noteItem.click();
     await expect(page).toHaveURL(new RegExp(`note=${note.id}`), { timeout: 10000 });
 
-    // Switch to folder B: note param should be removed from URL
+    const title = layout.getByTestId('editor-title-input');
+    await layout.getByTestId('sidebar-nav-all-notes').click();
+    await expect(page).toHaveURL(`/?note=${note.id}`);
+    await expect(title).toHaveValue(noteTitle);
+
+    await folderAItem.click();
+    await expect(page).toHaveURL(`/?folder=${folderA.id}&note=${note.id}`);
+    await expect(title).toHaveValue(noteTitle);
+
     const folderBItem = layout.getByTestId(`sidebar-folder-item-${folderB.id}`);
     await expect(folderBItem).toBeVisible({ timeout: 15000 });
     await folderBItem.click();
 
     await expect(page).toHaveURL(new RegExp(`folder=${folderB.id}`), { timeout: 10000 });
+    await expect(page).not.toHaveURL(/[?&]note=/);
+    await expect(title).toHaveCount(0);
 
     await deleteNoteFixture(page, note.id);
     await deleteFolderFixture(page, folderA.id);

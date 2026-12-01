@@ -50,7 +50,7 @@ export function useWorkspaceState(isAuthenticated: boolean) {
     pendingChangesCount,
   } = useOfflineSync({ onSnapshotSynced: applySnapshot });
 
-  // UI 層: パネル開閉・モバイルビュー・チャット幅
+  // UI 層: パネル開閉・モバイルビュー
   const ui = useWorkspaceUIState();
 
   // ナビゲーション層: 選択・検索・URL 同期・派生値
@@ -152,7 +152,6 @@ export function useWorkspaceState(isAuthenticated: boolean) {
     isAILoading: ai.isAILoading,
     isEditMode: ai.isEditMode,
     contentOverride: nav.contentOverride,
-    chatPanelResize: ui.chatPanelResize,
     selectedNote: nav.selectedNote,
     selectedFolder: nav.selectedFolder,
     selectedFolderName: nav.selectedFolderName,

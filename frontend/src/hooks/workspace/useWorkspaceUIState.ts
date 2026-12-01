@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * ワークスペースのパネル開閉・モバイルビュー・チャット幅などの純粋な UI 状態を集約するフック。
+ * ワークスペースのパネル開閉とモバイルビューの状態を集約するフック。
  * データやナビゲーションに依存しない表示レイヤーの状態のみを扱う。
  *
  * 主なエクスポート:
@@ -13,7 +13,6 @@ import { useCallback, useState } from "react";
 
 import type { MobileView } from "@/components/layout";
 import { usePersistedBoolean } from "@/hooks/usePersistedBoolean";
-import { useResizable } from "@/hooks/useResizable";
 
 export function useWorkspaceUIState() {
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -27,14 +26,6 @@ export function useWorkspaceUIState() {
   );
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [mobileView, setMobileView] = useState<MobileView>("folders");
-
-  const chatPanelResize = useResizable({
-    storageKey: "notes-chat-width",
-    defaultWidth: 320,
-    minWidth: 280,
-    maxWidth: 600,
-    direction: "right",
-  });
 
   const handleToggleSidebar = useCallback(
     () => setIsSidebarOpen((v) => !v),
@@ -62,7 +53,6 @@ export function useWorkspaceUIState() {
     setIsSettingsOpen,
     mobileView,
     setMobileView,
-    chatPanelResize,
     handleToggleSidebar,
     handleToggleNoteList,
     handleToggleChat,
